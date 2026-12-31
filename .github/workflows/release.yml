@@ -1,0 +1,25 @@
+# Push a tag such as v0.1.0 and this builds the program and publishes it as a GitHub release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item target/release/zack.exe out/ZackSetup.exe
+          Copy-Item target/release/zack.exe out/zack-portable.exe
+          Get-ChildItem out/*.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content out/SHA256SUMS.txt
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem out/*).FullName --title "Zack $env:GITHUB_REF_NAME" --generate-notes
+          if ($LASTEXITCODE) { exit 1 }
