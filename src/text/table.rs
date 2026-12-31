@@ -68,6 +68,7 @@ pub const TABLE: &[(&str, [&str; 3])] = &[
     ("Files", ["Dateien", "Archivos", "Fichiers"]),
     ("Folders", ["Ordner", "Carpetas", "Dossiers"]),
     ("Pictures", ["Bilder", "Imágenes", "Images"]),
+    ("Videos", ["Videos", "Vídeos", "Vidéos"]),
     ("Music", ["Musik", "Música", "Musique"]),
     ("Documents", ["Dokumente", "Documentos", "Documents"]),
     ("Bottom", ["Unten", "Abajo", "En bas"]),

@@ -436,7 +436,7 @@ fn filter_name(f: Filter) -> &'static str {
         Filter::Files => t("Files"),
         Filter::Folders => t("Folders"),
         Filter::Pictures => t("Pictures"),
-        Filter::Videos => "Videos",
+        Filter::Videos => t("Videos"),
         Filter::Music => t("Music"),
         Filter::Documents => t("Documents"),
     }
