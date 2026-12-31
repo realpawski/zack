@@ -40,7 +40,11 @@
 1. Téléchargez `ZackSetup.exe` depuis la [dernière version](../../releases/latest).
 2. Lancez-le et choisissez la langue, les raccourcis et si Zack doit remplacer la barre des tâches. Tout est modifiable plus tard.
 
-Le programme n’est pas encore signé, Windows SmartScreen peut donc avertir : *Informations complémentaires*, puis *Exécuter quand même*. Des sommes de contrôle accompagnent chaque version. Zack se désinstalle comme toute autre appli dans les paramètres de Windows ; votre semaine et votre tableau restent dans `%APPDATA%\Zack`.
+Le programme n’est pas encore signé, Windows SmartScreen peut donc avertir : *Informations complémentaires*, puis *Exécuter quand même*. Des sommes de contrôle accompagnent chaque version.
+
+**Mises à jour.** Quand une nouvelle version sort, une petite fenêtre la propose. Un clic sur *Mettre à jour* la télécharge, vérifie sa somme de contrôle et redémarre Zack avec vos réglages. Cela se désactive dans les paramètres.
+
+**Désinstaller.** Utilisez le bouton dans les paramètres de Zack ou supprimez-le comme toute autre appli dans les paramètres de Windows ; votre semaine et votre tableau restent dans `%APPDATA%\Zack`.
 
 Sans installation ? `zack-portable.exe` fonctionne depuis n’importe quel dossier. Windows 10 ou 11, 64 bits. Langues : anglais, allemand, espagnol, français.
 
@@ -48,7 +52,7 @@ Sans installation ? `zack-portable.exe` fonctionne depuis n’importe quel dossi
 
 ## Bon à savoir
 
-- **Vie privée.** Aucune télémétrie. Zack ne va en ligne que si vous cherchez sur le Web ou utilisez le téléchargeur. L’option de la touche Windows vérifie une seule chose : a-t-elle été pressée seule. Rien n’est enregistré ; voir [`winkey.rs`](src/sys/winkey.rs).
+- **Vie privée.** Aucune télémétrie. Zack ne va en ligne que si vous cherchez sur le Web, utilisez le téléchargeur ou le laissez chercher des mises à jour : une fois par jour, il demande à GitHub le numéro de la dernière version, sans rien envoyer sur vous ni votre PC. L’option de la touche Windows vérifie une seule chose : a-t-elle été pressée seule. Rien n’est enregistré ; voir [`winkey.rs`](src/sys/winkey.rs).
 - **La touche Windows** ouvre toujours le menu Démarrer tant qu’un programme lancé en administrateur est au premier plan.
 - **Les icônes des autres programmes** (près de l’horloge de Windows) restent dans la barre de Windows. La petite flèche de Zack l’affiche un instant.
 - **Le téléchargeur** a besoin de [yt-dlp](https://github.com/yt-dlp/yt-dlp), non inclus ; un bouton l’installe avec winget. Ne téléchargez que ce que vous avez le droit de télécharger.

@@ -28,7 +28,7 @@ fn main() {
         return;
     }
     if has("--install") || install::is_setup() {
-        if let Err(e) = install::run(has("--silent")) {
+        if let Err(e) = install::run(has("--silent"), has("--updated")) {
             install::report(&e);
         }
         return;
@@ -40,7 +40,9 @@ fn main() {
         install::tell_running(if has("--settings") { 3 } else { has("--panel") as usize });
         return;
     }
-    let start = if has("--background") {
+    let start = if has("--updated") {
+        Start::Updated
+    } else if has("--background") {
         Start::Quiet
     } else if has("--panel") {
         Start::Panel

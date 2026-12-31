@@ -1,7 +1,7 @@
 //! Installing means: copy one file into the user's own program folder. No admin rights needed.
 
 use crate::config;
-use crate::sys::{RUN, registry, set_autostart, shell, taskbar};
+use crate::sys::{RUN, autostart, registry, set_autostart, shell, taskbar};
 use crate::text::{set_lang, t, wide};
 use crate::ui::{self, MAIN_CLASS, MSG_COMMAND, Start};
 use std::io;
@@ -18,6 +18,12 @@ fn dir() -> Option<PathBuf> {
 }
 fn link() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Start Menu\Programs\Zack.lnk"))
+}
+
+/// Whether this very file is the installed one, and not a copy that runs from somewhere else.
+pub fn is_installed() -> bool {
+    let own = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+    own.is_some() && own == dir().and_then(|d| d.join("zack.exe").canonicalize().ok())
 }
 
 fn ask(text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
@@ -60,11 +66,15 @@ pub fn is_setup() -> bool {
     std::env::current_exe().ok().and_then(|p| Some(p.file_stem()?.to_string_lossy().to_lowercase().contains("setup"))).unwrap_or(false)
 }
 
-/// Lets the user choose the settings, installs, and starts the program.
-pub fn run(silent: bool) -> io::Result<()> {
+/// Lets the user choose the settings, installs, and starts the program. `silent` keeps things as they are.
+pub fn run(silent: bool, updated: bool) -> io::Result<()> {
     let was_running = stop_running(); // its shortcuts would get in the way while choosing new ones
-    let choice = if silent { Some((None, true)) } else { ui::run(Start::Setup).map_err(io::Error::other)?.map(|(c, a)| (Some(c), a)) };
-    let Some((settings, autostart)) = choice else {
+    let choice = if silent {
+        Some((None, !dir().is_some_and(|d| d.join("zack.exe").exists()) || autostart()))
+    } else {
+        ui::run(Start::Setup).map_err(io::Error::other)?.map(|(c, a)| (Some(c), a))
+    };
+    let Some((settings, start_with_windows)) = choice else {
         if let Some(exe) = dir().map(|d| d.join("zack.exe")).filter(|e| was_running && e.exists()) {
             std::process::Command::new(exe).arg("--background").spawn()?;
         }
@@ -74,16 +84,32 @@ pub fn run(silent: bool) -> io::Result<()> {
         config::save(c)?;
         set_lang(c.lang);
     }
-    let exe = install(autostart)?;
-    std::process::Command::new(exe).spawn()?;
+    let exe = install(start_with_windows)?;
+    let mut start = std::process::Command::new(exe);
+    if updated {
+        start.args(["--background", "--updated"]);
+    }
+    start.spawn()?;
     Ok(())
 }
 
-fn install(autostart: bool) -> io::Result<PathBuf> {
+fn install(start_with_windows: bool) -> io::Result<PathBuf> {
     let dir = dir().ok_or_else(|| io::Error::other("no user profile"))?;
     std::fs::create_dir_all(&dir)?;
     let exe = dir.join("zack.exe");
-    std::fs::copy(std::env::current_exe()?, &exe)?;
+    // Swapped in one step, so a power cut never leaves half a program.
+    let new = dir.join("zack.new");
+    std::fs::copy(std::env::current_exe()?, &new)?;
+    let mut tries = 0;
+    while let Err(e) = std::fs::rename(&new, &exe) {
+        // The old copy may need a moment to end.
+        tries += 1;
+        if tries > 50 {
+            let _ = std::fs::remove_file(&new);
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     shell::init_com();
     if let Some(l) = link() {
         shell::shortcut(&l, &exe, t("Files, apps and quick settings")).map_err(io::Error::other)?;
@@ -103,7 +129,7 @@ fn install(autostart: bool) -> io::Result<PathBuf> {
         registry::set_u32(UNINSTALL, name, value);
     }
     set_autostart(false);
-    if autostart {
+    if start_with_windows {
         registry::set_text(RUN, "Zack", &format!("\"{p}\" --background"));
     }
     Ok(exe)
@@ -121,10 +147,11 @@ pub fn uninstall(silent: bool) -> io::Result<()> {
         let _ = std::fs::remove_file(l);
     }
     // Only files we created ourselves, by name.
+    crate::update::clean_up();
     let data = config::data_dir();
     for e in std::fs::read_dir(&data).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        if n.starts_with("index-") || n == "welcomed" || n == "incomplete" {
+        if n.starts_with("index-") || matches!(n.as_str(), "welcomed" | "incomplete" | "next-update-check") {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -140,6 +167,9 @@ pub fn uninstall(silent: bool) -> io::Result<()> {
         let d = d.display();
         let line = format!("/d /c ping -n 3 127.0.0.1 >nul & del /q \"{d}\\zack.exe\" & rmdir \"{d}\"");
         std::process::Command::new("cmd.exe").raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW).spawn()?;
+    }
+    if !silent {
+        ask(t("Zack has been removed."), MB_ICONINFORMATION);
     }
     Ok(())
 }

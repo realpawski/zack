@@ -4,10 +4,11 @@ use super::gfx::*;
 use super::{Ctx, Do, Pop, View};
 use crate::config::{BarMode, Config, hotkey, hotkey_name};
 use crate::text::{Lang, set_lang, t};
+use crate::update::Version;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub const WIDTH: f32 = 600.0;
-pub const HEIGHT: f32 = 704.0;
+pub const HEIGHT: f32 = 754.0;
 const PAD: f32 = 26.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -21,7 +22,9 @@ enum Hot {
     Mode(usize),
     Notch,
     Autostart,
+    Updates,
     Rebuild,
+    Uninstall,
     Done,
 }
 
@@ -31,6 +34,7 @@ pub struct Settings {
     pub setup: bool,
     pub draft: Config,
     pub autostart: bool,
+    pub installed: bool,
     recording: Option<usize>,
     /// This shortcut belongs to another program.
     taken: Option<usize>,
@@ -41,7 +45,7 @@ const MODES: [BarMode; 3] = [BarMode::Reserve, BarMode::Overlap, BarMode::Hide];
 
 impl Settings {
     pub fn new(pop: Pop, draft: Config, setup: bool) -> Settings {
-        Settings { pop, setup, draft, autostart: true, recording: None, taken: None, hot: None }
+        Settings { pop, setup, draft, autostart: true, installed: crate::install::is_installed(), recording: None, taken: None, hot: None }
     }
 
     /// Shortcuts that could not be registered.
@@ -71,13 +75,18 @@ impl Settings {
         chips(Self::BAR + 52.0, &[t("Bottom"), t("Top")], &Hot::Position, &mut v);
         chips(Self::BAR + 98.0, &[t("Own space"), t("Over windows"), t("Only at the edge")], &Hot::Mode, &mut v);
         v.push((Hot::Notch, toggle(Self::MORE)));
-        v.push((Hot::Autostart, toggle(Self::MORE + 52.0)));
+        v.push((Hot::Autostart, toggle(Self::MORE + 50.0)));
+        v.push((Hot::Updates, toggle(Self::MORE + 96.0)));
         let label = if self.setup { t("Install") } else { t("Done") };
         let w = (g.measure(label, 15.0, 600) + 56.0).max(130.0);
         v.push((Hot::Done, rect(right - w, HEIGHT - 66.0, w, 42.0)));
         if !self.setup {
             let w = g.measure(t("Rebuild search index"), 13.5, 500) + 28.0;
             v.push((Hot::Rebuild, rect(PAD, HEIGHT - 62.0, w, 34.0)));
+            if self.installed {
+                let q = g.measure(t("Uninstall"), 13.5, 500) + 28.0;
+                v.push((Hot::Uninstall, rect(PAD + w + 8.0, HEIGHT - 62.0, q, 34.0)));
+            }
         }
         v
     }
@@ -184,7 +193,9 @@ impl View for Settings {
                 }
                 return Do::Paint;
             }
+            Hot::Updates => d.updates = !d.updates,
             Hot::Rebuild => return Do::Rebuild,
+            Hot::Uninstall => return Do::Uninstall,
             Hot::Done if self.setup => return Do::Install(Box::new(d.clone()), self.autostart),
             Hot::Done => return Do::Close,
         }
@@ -229,7 +240,9 @@ impl View for Settings {
         label(Self::BAR + 98.0, t("Behaviour"), "", !d.bar);
         head(Self::MORE, t("More"));
         label(Self::MORE, t("Hub at the upper edge"), t("Touch the top middle of the screen for music, timer and tools."), false);
-        label(Self::MORE + 52.0, t("Start with Windows"), "", false);
+        label(Self::MORE + 50.0, t("Start with Windows"), "", false);
+        let about = format!("{} {}", t("Asks before it installs anything. This is version"), Version::own());
+        label(Self::MORE + 96.0, t("Look for updates"), &about, false);
 
         for (hot, r) in self.spots(g) {
             let hover = self.hot == Some(hot);
@@ -266,13 +279,22 @@ impl View for Settings {
                 Hot::Mode(i) => chip(MODES[i] == d.bar_mode, [t("Own space"), t("Over windows"), t("Only at the edge")][i], !d.bar),
                 Hot::Notch => toggle(d.notch),
                 Hot::Autostart => toggle(self.autostart),
+                Hot::Updates => toggle(d.updates),
                 Hot::Done => {
                     c.fill(r, 21.0, white(if hover { 0.85 } else { 0.97 }));
                     c.text(g, if self.setup { t("Install") } else { t("Done") }, r, 15.0, 600, INK, Align::Center);
                 }
-                Hot::Rebuild => {
+                Hot::Rebuild | Hot::Uninstall => {
                     c.fill(r, 17.0, white(if hover { 0.17 } else { 0.09 }));
-                    c.text(g, t("Rebuild search index"), r, 13.5, 500, white(0.85), Align::Center);
+                    c.text(
+                        g,
+                        if hot == Hot::Rebuild { t("Rebuild search index") } else { t("Uninstall") },
+                        r,
+                        13.5,
+                        500,
+                        white(0.85),
+                        Align::Center,
+                    );
                 }
             }
         }

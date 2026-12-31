@@ -37,6 +37,8 @@ pub struct Config {
     pub bar_mode: BarMode,
     /// Opens the hub when the mouse touches the middle of the upper edge.
     pub notch: bool,
+    /// Looks for a newer version once a day.
+    pub updates: bool,
     pub web_search: String,
     /// `None` until the bar was used for the first time.
     pub pins: Option<Vec<Pin>>,
@@ -53,6 +55,7 @@ impl Default for Config {
             bar_top: false,
             bar_mode: BarMode::Reserve,
             notch: false,
+            updates: true,
             web_search: "https://duckduckgo.com/?q=".into(),
             pins: None,
         }
@@ -104,7 +107,7 @@ fn render(c: &Config) -> String {
         "; Zack settings. Everything here can also be changed in the settings window.\r\n\
          ; Keys: alt, ctrl, shift, win + a-z, 0-9, f1-f12, space\r\n\
          language = {}\r\nsearch_hotkey = {}\r\npanel_hotkey = {}\r\nwindows_key = {}\r\n\
-         bar = {}\r\nbar_position = {}\r\n; reserve, overlap or hide\r\nbar_mode = {mode}\r\nnotch = {}\r\nweb_search = {}\r\n",
+         bar = {}\r\nbar_position = {}\r\n; reserve, overlap or hide\r\nbar_mode = {mode}\r\nnotch = {}\r\nupdates = {}\r\nweb_search = {}\r\n",
         c.lang.code(),
         c.search_hotkey,
         c.panel_hotkey,
@@ -112,6 +115,7 @@ fn render(c: &Config) -> String {
         yes(c.bar),
         if c.bar_top { "top" } else { "bottom" },
         yes(c.notch),
+        yes(c.updates),
         c.web_search
     );
     if let Some(pins) = &c.pins {
@@ -144,6 +148,7 @@ fn parse(s: &str) -> Config {
                 }
             }
             "notch" => c.notch = on,
+            "updates" => c.updates = on,
             // Only real web addresses: this string is handed to the shell.
             "web_search" if v.starts_with("https://") || v.starts_with("http://") => c.web_search = v,
             "pins" => {

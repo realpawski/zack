@@ -21,6 +21,8 @@ pub const MSG_STATUS: u32 = WM_APP + 3;
 pub const MSG_SYSTEM: u32 = WM_APP + 4;
 /// Something a window was waiting for in the background is there.
 pub const MSG_NEWS: u32 = WM_APP + 5;
+/// There is a newer version of this program.
+pub const MSG_UPDATE: u32 = WM_APP + 6;
 
 #[derive(Clone, Copy)]
 pub struct Notify(isize);

@@ -40,7 +40,11 @@
 1. Descarga `ZackSetup.exe` de la [última versión](../../releases/latest).
 2. Ejecútalo y elige idioma, atajos y si Zack debe sustituir la barra de tareas. Todo se puede cambiar después.
 
-El programa aún no está firmado, así que Windows SmartScreen puede avisar: *Más información* y luego *Ejecutar de todas formas*. Cada versión incluye sumas de comprobación. Zack se desinstala como cualquier aplicación desde la configuración de Windows; tu plan semanal y tu pizarra se quedan en `%APPDATA%\Zack`.
+El programa aún no está firmado, así que Windows SmartScreen puede avisar: *Más información* y luego *Ejecutar de todas formas*. Cada versión incluye sumas de comprobación.
+
+**Actualizaciones.** Cuando sale una versión nueva, una pequeña ventana la ofrece. Un clic en *Actualizar ahora* la descarga, comprueba su suma y reinicia Zack con tus ajustes. Se puede desactivar en los ajustes.
+
+**Desinstalar.** Usa el botón en los ajustes de Zack o quítalo como cualquier aplicación desde la configuración de Windows; tu plan semanal y tu pizarra se quedan en `%APPDATA%\Zack`.
 
 ¿Sin instalar nada? `zack-portable.exe` funciona desde cualquier carpeta. Requiere Windows 10 u 11 de 64 bits. Idiomas: inglés, alemán, español y francés.
 
@@ -48,7 +52,7 @@ El programa aún no está firmado, así que Windows SmartScreen puede avisar: *M
 
 ## Conviene saber
 
-- **Privacidad.** Sin telemetría. Zack solo se conecta cuando buscas en la web o usas las descargas. La opción de la tecla Windows comprueba una sola cosa: si se pulsó sola. No se guarda nada; mira [`winkey.rs`](src/sys/winkey.rs).
+- **Privacidad.** Sin telemetría. Zack solo se conecta cuando buscas en la web, usas las descargas o dejas que busque actualizaciones: una vez al día pregunta a GitHub el número de la última versión, sin enviar nada sobre ti ni tu PC. La opción de la tecla Windows comprueba una sola cosa: si se pulsó sola. No se guarda nada; mira [`winkey.rs`](src/sys/winkey.rs).
 - **La tecla Windows** sigue abriendo el menú Inicio mientras haya delante un programa ejecutado como administrador.
 - **Los iconos de otros programas** (junto al reloj de Windows) se quedan en la barra de Windows. La flecha pequeña de Zack la muestra un momento.
 - **Las descargas** necesitan [yt-dlp](https://github.com/yt-dlp/yt-dlp), que no está incluido; un botón lo instala con winget. Descarga solo lo que tengas permitido.

@@ -93,7 +93,11 @@ impl Pop {
     }
 
     pub fn open(&mut self, g: &Gfx, height: f32, space: Space) {
-        let (_, area, scale) = monitor_at_mouse();
+        let (_, area, mut scale) = monitor_at_mouse();
+        // On a small screen with large scaling the whole window shrinks a little instead of being cut off.
+        let room = (area.bottom - area.top) as f32 / (self.max_height + space.top + space.bottom + 16.0);
+        let wide = (area.right - area.left) as f32 / (self.width + 16.0);
+        scale = scale.min(room).min(wide);
         let px = |v: f32| (v * scale).round() as i32;
         let (w, h) = (px(self.width), px(self.max_height));
         let (top, bottom) = (area.top + px(space.top), area.bottom - px(space.bottom));

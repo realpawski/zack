@@ -7,6 +7,7 @@ pub mod gfx;
 pub mod hub;
 pub mod loader;
 pub mod menu;
+pub mod news;
 pub mod panel;
 mod pictures;
 pub mod planner;
@@ -16,16 +17,18 @@ pub mod search;
 pub mod settings;
 
 use crate::config::{self, Config, Pin};
-use crate::engine::{Engine, MSG_IMAGES, MSG_NEWS, MSG_RESULTS, MSG_STATUS, MSG_SYSTEM, Notify, Target};
+use crate::engine::{Engine, MSG_IMAGES, MSG_NEWS, MSG_RESULTS, MSG_STATUS, MSG_SYSTEM, MSG_UPDATE, Notify, Target};
 use crate::sys::winkey::WinKey;
 use crate::sys::{self, State, System, taskbar};
 use crate::text::{set_lang, t, wide};
+use crate::update;
 use bar::Bar;
 use board::Board;
 use gfx::*;
 use hub::{Countdown, Hub, Page};
 use loader::Loader;
 use menu::{Item, Menu, Tip};
+use news::News;
 use panel::Panel;
 use planner::Planner;
 use pop::{Place, Pop, Space};
@@ -59,6 +62,8 @@ const TIMER_WATCH: usize = 4;
 const TIMER_MINUTE: usize = 5;
 const TIMER_GLASS: usize = 6;
 const TIMER_WINDOWS: usize = 7;
+const TIMER_SOUND: usize = 8;
+const TIMER_UPDATE: usize = 9;
 
 const HOT_SEARCH: i32 = 1;
 const HOT_PANEL: i32 = 2;
@@ -88,10 +93,22 @@ pub enum Which {
     Board,
     Menu,
     Tip,
+    /// A newer version is there.
+    News,
 }
 impl Which {
-    const WINDOWS: [Which; 9] =
-        [Which::Search, Which::Panel, Which::Settings, Which::Hub, Which::Planner, Which::Loader, Which::Board, Which::Menu, Which::Tip];
+    const WINDOWS: [Which; 10] = [
+        Which::Search,
+        Which::Panel,
+        Which::Settings,
+        Which::Hub,
+        Which::Planner,
+        Which::Loader,
+        Which::Board,
+        Which::Menu,
+        Which::Tip,
+        Which::News,
+    ];
     pub fn icon(self) -> char {
         match self {
             Which::Panel => '\u{E9E9}',
@@ -133,6 +150,7 @@ pub enum Do {
     /// Shortcuts pause while a new one is being recorded.
     Record(bool),
     Rebuild,
+    Uninstall,
     /// The timer has changed.
     Timer,
     Menu(Vec<Item>, Place),
@@ -200,6 +218,7 @@ struct Views {
     board: Board,
     menu: Menu,
     tip: Tip,
+    news: News,
 }
 impl Views {
     fn get(&mut self, w: Which) -> &mut dyn View {
@@ -213,6 +232,7 @@ impl Views {
             Which::Board => &mut self.board,
             Which::Menu => &mut self.menu,
             Which::Tip => &mut self.tip,
+            Which::News => &mut self.news,
         }
     }
     fn find(&mut self, h: HWND) -> Option<Which> {
@@ -298,7 +318,7 @@ impl App {
             v.pop_mut().height = h;
         }
         let hwnd = v.pop().hwnd;
-        let quiet = w == Which::Tip || (w == Which::Hub && self.views.hub.hovering);
+        let quiet = matches!(w, Which::Tip | Which::News) || (w == Which::Hub && self.views.hub.hovering);
         self.paint(w);
         show(hwnd, !quiet);
         self.ctx.caret_on.set(true);
@@ -311,8 +331,9 @@ impl App {
         let open = self.views.open();
         let typing = open.iter().any(|w| self.views.get(*w).typing());
         self.timer(TIMER_BLINK, typing.then_some(530));
-        let ticking =
-            open.iter().any(|w| !matches!(w, Which::Search | Which::Menu | Which::Tip | Which::Settings | Which::Board | Which::Planner));
+        let ticking = open.iter().any(|w| {
+            !matches!(w, Which::Search | Which::Menu | Which::Tip | Which::Settings | Which::Board | Which::Planner | Which::News)
+        });
         self.timer(TIMER_SECOND, (ticking || self.ctx.timer.get().running()).then_some(1000));
         let watch = self.bar.as_ref().is_some_and(|b| b.needs_watching()) || (self.views.hub.hovering && self.views.hub.pop.is_open());
         self.timer(TIMER_WATCH, watch.then_some(120));
@@ -390,6 +411,12 @@ impl App {
                     self.register_keys();
                 }
                 self.paint(w);
+            }
+            Do::Uninstall => {
+                self.close(w);
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe).arg("--uninstall").spawn();
+                }
             }
             Do::Rebuild => {
                 self.ctx.engine.request_rebuild();
@@ -558,6 +585,10 @@ impl App {
         set_lang(new.lang);
         let _ = config::save(&new);
         self.register_keys();
+        if !old.updates && new.updates {
+            update::ask_again_in(0);
+            self.look_for_updates();
+        }
         if old.win_key != new.win_key {
             self.apply_win_key();
         }
@@ -571,6 +602,13 @@ impl App {
     }
 
     // ---- once in a while ----
+
+    fn look_for_updates(&mut self) {
+        self.timer(TIMER_UPDATE, Some(60 * 60 * 1000));
+        if self.ctx.config.updates && !self.views.news.pop.is_open() && update::is_due() {
+            update::look(self.views.news.found.clone(), Notify::new(self.main), MSG_UPDATE);
+        }
+    }
 
     fn second(&mut self) {
         for w in self.views.open() {
@@ -587,7 +625,7 @@ impl App {
             unsafe {
                 let _ = PlaySoundW(w!("Notification.Looping.Alarm"), None, SND_ALIAS | SND_ASYNC);
             }
-            self.timer(TIMER_WINDOWS + 1, Some(6000)); // ends the sound
+            self.timer(TIMER_SOUND, Some(6000)); // ends the sound
             self.open(Which::Timer);
         }
         if timer.active {
@@ -713,6 +751,9 @@ impl App {
                     b.paint(&self.ctx);
                 }
             }
+            // Never in front of a game or a film: the next look is an hour away.
+            MSG_UPDATE if sys::windows::fullscreen_monitor().is_some() => update::ask_again_in(0),
+            MSG_UPDATE => self.open(Which::News),
             MSG_NEWS => {
                 for v in self.views.open() {
                     if self.views.get(v).on_news(&self.ctx) == Do::Paint {
@@ -748,6 +789,7 @@ impl App {
                         b.renew_glass(&self.ctx);
                     }
                 }
+                TIMER_UPDATE => self.look_for_updates(),
                 TIMER_WINDOWS => {
                     self.timer(TIMER_WINDOWS, None);
                     self.refresh_bar();
@@ -1153,12 +1195,15 @@ fn make_views(main: HWND, config: &Config, setup: bool, window: &dyn Fn(&str, bo
         board: Board::new(normal("Zack Board", board::WIDTH, board::HEIGHT)?, n),
         menu: Menu::new(popup("Zack Menu", 200.0, 200.0, Place::Middle)?),
         tip: Tip::new(popup("Zack Tip", 200.0, 32.0, Place::Middle)?),
+        news: News::new(popup("Zack Update", news::WIDTH, news::HEIGHT, Place::Corner)?.sticky(), n),
     })
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Start {
     Quiet,
+    /// Right after an update.
+    Updated,
     Search,
     Panel,
     Settings,
@@ -1241,14 +1286,17 @@ pub fn run(start: Start) -> Result<Option<(Config, bool)>> {
                 (Some(s), None) => format!("{}: {}", t("Search"), key_name(s)),
                 _ => t("The shortcuts are taken. Choose others in the settings.").to_owned(),
             });
-            tray_icon(main, NIM_ADD, hello.as_deref());
+            let news = (start == Start::Updated).then(|| format!("{} {}", t("Zack is up to date:"), update::Version::own()));
+            tray_icon(main, NIM_ADD, news.or(hello).as_deref());
+            update::clean_up();
+            app.timer(TIMER_UPDATE, Some(update::FIRST_LOOK.as_millis() as u32));
             let _ = std::fs::create_dir_all(config::data_dir());
             let _ = std::fs::write(marker, b"");
         }
         match start {
             // Started without the installer for the first time: let the user choose.
             Start::Search if first_run => app.open(Which::Settings),
-            Start::Quiet => {}
+            Start::Quiet | Start::Updated => {}
             Start::Search => app.open(Which::Search),
             Start::Panel => app.open(Which::Panel),
             Start::Settings | Start::Setup => app.open(Which::Settings),

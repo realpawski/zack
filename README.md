@@ -40,7 +40,11 @@
 1. Download `ZackSetup.exe` from the [latest release](../../releases/latest).
 2. Run it and choose your language, shortcuts and whether Zack should replace the taskbar. You can change all of it later.
 
-The program is not code-signed yet, so Windows SmartScreen may warn you: choose *More info*, then *Run anyway*. Checksums are attached to every release. Remove Zack like any other app in the Windows settings; your week plan and board stay in `%APPDATA%\Zack`.
+The program is not code-signed yet, so Windows SmartScreen may warn you: choose *More info*, then *Run anyway*. Checksums are attached to every release.
+
+**Updates.** When a new version is out, a small window offers it. One click on *Update now* downloads it, compares its checksum and restarts Zack with your settings. You can turn this off in the settings.
+
+**Uninstall.** Use the button in Zack's settings or remove it like any other app in the Windows settings; your week plan and board stay in `%APPDATA%\Zack`.
 
 Prefer no installation? `zack-portable.exe` runs from anywhere. Needs Windows 10 or 11, 64-bit. Languages: English, German, Spanish, French.
 
@@ -70,7 +74,7 @@ Measure your own: `cargo run --release --example bench -- C:\some\empty\folder`
 
 ## Good to know
 
-- **Privacy.** No telemetry. Zack goes online only when you search the web or use the downloader. The Windows key option uses a keyboard hook that checks one thing: was the Windows key pressed alone. Nothing is stored; see [`winkey.rs`](src/sys/winkey.rs).
+- **Privacy.** No telemetry. Zack goes online only when you search the web, use the downloader or let it look for updates: once a day it asks GitHub for the latest version number, without sending anything about you or your PC. The Windows key option uses a keyboard hook that checks one thing: was the Windows key pressed alone. Nothing is stored; see [`winkey.rs`](src/sys/winkey.rs).
 - **The Windows key** still opens the start menu while a program that runs as administrator is in front.
 - **Icons of other programs** (next to the Windows clock) stay in the Windows taskbar. The small arrow in Zack's bar shows it for a moment.
 - **The downloader** needs [yt-dlp](https://github.com/yt-dlp/yt-dlp), which is not included; a button installs it with winget. Only download what you are allowed to.

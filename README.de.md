@@ -40,7 +40,11 @@
 1. Lade `ZackSetup.exe` von der [neuesten Version](../../releases/latest).
 2. Starte sie und wähle Sprache, Tastenkürzel und ob Zack die Taskleiste ersetzen soll. Alles lässt sich später ändern.
 
-Das Programm ist noch nicht signiert, daher warnt Windows SmartScreen eventuell: *Weitere Informationen*, dann *Trotzdem ausführen*. Prüfsummen liegen jeder Version bei. Entfernen kannst du Zack wie jede andere App in den Windows-Einstellungen; Wochenplan und Board bleiben in `%APPDATA%\Zack`.
+Das Programm ist noch nicht signiert, daher warnt Windows SmartScreen eventuell: *Weitere Informationen*, dann *Trotzdem ausführen*. Prüfsummen liegen jeder Version bei.
+
+**Updates.** Gibt es eine neue Version, bietet ein kleines Fenster sie an. Ein Klick auf *Jetzt aktualisieren* lädt sie, vergleicht die Prüfsumme und startet Zack mit deinen Einstellungen neu. In den Einstellungen lässt sich das abschalten.
+
+**Deinstallieren.** Über den Knopf in Zacks Einstellungen oder wie jede andere App in den Windows-Einstellungen; Wochenplan und Board bleiben in `%APPDATA%\Zack`.
 
 Lieber ohne Installation? `zack-portable.exe` läuft von überall. Braucht Windows 10 oder 11, 64 Bit. Sprachen: Englisch, Deutsch, Spanisch, Französisch.
 
@@ -48,7 +52,7 @@ Lieber ohne Installation? `zack-portable.exe` läuft von überall. Braucht Windo
 
 ## Gut zu wissen
 
-- **Privatsphäre.** Keine Telemetrie. Zack geht nur online, wenn du im Web suchst oder den Downloader benutzt. Für die Windows-Taste prüft eine Tastaturabfrage genau eine Sache: wurde sie allein gedrückt. Nichts wird gespeichert, siehe [`winkey.rs`](src/sys/winkey.rs).
+- **Privatsphäre.** Keine Telemetrie. Zack geht nur online, wenn du im Web suchst, den Downloader benutzt oder nach Updates suchen lässt: Dann fragt es einmal am Tag bei GitHub nach der neuesten Versionsnummer und schickt nichts über dich oder deinen PC mit. Für die Windows-Taste prüft eine Tastaturabfrage genau eine Sache: wurde sie allein gedrückt. Nichts wird gespeichert, siehe [`winkey.rs`](src/sys/winkey.rs).
 - **Die Windows-Taste** öffnet weiter das Startmenü, solange ein Programm mit Adminrechten vorne ist.
 - **Symbole anderer Programme** (neben der Windows-Uhr) bleiben in der Windows-Taskleiste. Der kleine Pfeil in Zacks Leiste zeigt sie kurz an.
 - **Der Downloader** braucht [yt-dlp](https://github.com/yt-dlp/yt-dlp), das nicht enthalten ist; ein Knopf installiert es mit winget. Lade nur, was du laden darfst.

@@ -114,7 +114,10 @@ pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<
     };
     views.panel.on_state(&ctx, state.clone());
     take("panel", &mut views.panel);
+    views.settings.installed = true;
     take("settings", &mut views.settings);
+    views.news.demo("0.3.0");
+    take("update", &mut views.news);
 
     views.hub.on_state(&ctx, state.clone());
     take("music", &mut views.hub);

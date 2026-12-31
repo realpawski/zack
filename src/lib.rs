@@ -9,3 +9,4 @@ pub mod install;
 pub mod sys;
 pub mod text;
 pub mod ui;
+pub mod update;
