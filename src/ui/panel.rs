@@ -1,17 +1,13 @@
 //! The quick settings window.
 
 use super::gfx::*;
-use super::search::Do;
-use super::{Ctx, Pop};
+use super::{Ctx, Do, Pop, View};
 use crate::sys::audio::Level;
 use crate::sys::{Cmd, Power, State, lock, power};
-use crate::text::t;
+use crate::text::{long_date, t};
 use std::sync::Arc;
-use windows::Win32::Foundation::SYSTEMTIME;
-use windows::Win32::Globalization::GetDateFormatEx;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::core::{PCWSTR, w};
 
 pub const WIDTH: f32 = 396.0;
 pub const MAX_HEIGHT: f32 = 760.0;
@@ -68,12 +64,12 @@ impl Panel {
         }
     }
 
-    pub fn reset(&mut self) {
+    fn reset(&mut self) {
         (self.hot, self.drag, self.power_open, self.armed, self.art) = (None, None, false, None, None);
         (self.devices_open, self.device_at) = (false, 0);
     }
 
-    pub fn on_state(&mut self, mut s: State) {
+    pub fn set_state(&mut self, mut s: State) {
         if let Some(i) = self.drag {
             // The finger on the slider wins over what the system reports.
             match i {
@@ -150,21 +146,8 @@ impl Panel {
         Layout { spots, media, height: y + PAD - 6.0 }
     }
 
-    pub fn height(&self) -> f32 {
-        self.layout().height.min(MAX_HEIGHT)
-    }
-
     fn hit(&self, x: f32, y: f32) -> Option<(Hot, Rect)> {
         self.layout().spots.into_iter().find(|s| s.1.contains(x, y))
-    }
-
-    pub fn on_move(&mut self, c: &Ctx, x: f32, y: f32) -> Do {
-        if let Some(i) = self.drag {
-            self.slide(c, i, x);
-            return Do::Paint;
-        }
-        let hot = self.hit(x, y).map(|h| h.0);
-        if std::mem::replace(&mut self.hot, hot) == hot { Do::Nothing } else { Do::Paint }
     }
 
     fn slide(&mut self, c: &Ctx, i: usize, x: f32) {
@@ -191,14 +174,112 @@ impl Panel {
         }
     }
 
-    pub fn dragging(&self) -> bool {
-        self.drag.is_some()
-    }
-    pub fn on_release(&mut self) {
-        self.drag = None;
+    /// Icon, label and state; `None` means this PC does not have it.
+    fn toggle(&self, i: usize) -> (char, &'static str, Option<bool>) {
+        let s = &self.state;
+        match i {
+            0 => ('\u{E701}', t("Wi-Fi"), s.wifi),
+            1 => ('\u{E702}', "Bluetooth", s.bluetooth),
+            2 => ('\u{E708}', t("Dark"), Some(s.dark)),
+            _ => ('\u{EC32}', t("Stay awake"), Some(s.awake)),
+        }
     }
 
-    pub fn on_click(&mut self, c: &Ctx, x: f32, y: f32) -> Do {
+    fn draw_action(&self, g: &Gfx, c: &Canvas, p: Power, r: Rect, hover: bool) {
+        let sure = self.armed == Some(p);
+        let (icon, label) = match p {
+            Power::Sleep => ('\u{E708}', t("Sleep")),
+            Power::Restart => ('\u{E777}', t("Restart")),
+            Power::ShutDown => ('\u{E7E8}', t("Shut down")),
+        };
+        c.fill(r, 20.0, if sure { rgba(0.90, 0.30, 0.33, 1.0) } else { white(if hover { 0.18 } else { 0.10 }) });
+        c.icon(g, icon, rect(r.x + 8.0, r.y, 36.0, r.h), 16.0, white(0.95));
+        let label = if sure { format!("{label}? {}", t("Click again")) } else { label.to_owned() };
+        c.text(g, &label, rect(r.x + 52.0, r.y, r.w - 60.0, r.h), 14.5, 500, white(0.97), Align::Left);
+    }
+
+    fn draw_toggle(&self, g: &Gfx, c: &Canvas, i: usize, r: Rect, hover: bool) {
+        let (icon, label, on) = self.toggle(i);
+        let (back, ink, text) = match on {
+            Some(true) => (white(if hover { 0.88 } else { 0.97 }), INK, white(0.95)),
+            Some(false) => (white(if hover { 0.20 } else { 0.12 }), white(0.92), white(0.65)),
+            None => (white(0.05), white(0.28), white(0.3)),
+        };
+        c.dot(r.x + 28.0, r.y + 28.0, 28.0, back);
+        c.icon(g, icon, r, 21.0, ink);
+        c.text(g, label, rect(r.x - 20.0, r.y + 61.0, r.w + 40.0, 20.0), 12.5, 500, text, Align::Center);
+    }
+
+    fn draw_slider(&self, g: &Gfx, c: &Canvas, i: usize, r: Rect) {
+        let Some((v, muted)) = self.level(i) else { return };
+        let (icon, name) = match i {
+            0 => (if muted { '\u{E74F}' } else { '\u{E767}' }, self.state.out.as_ref().map_or("", |l| &l.name)),
+            1 => (if muted { '\u{F781}' } else { '\u{E720}' }, self.state.mic.as_ref().map_or("", |l| &l.name)),
+            _ => ('\u{E706}', t("Brightness")),
+        };
+        let v = if muted { 0.0 } else { v };
+        c.fill(r, 22.0, white(0.13));
+        let on = rect(r.x, r.y, 44.0 + v * (r.w - 44.0), r.h);
+        if !muted {
+            c.fill(on, 22.0, white(0.97));
+        }
+        // The label switches from dark to light exactly where the filled part ends.
+        let split = if muted { r.x } else { on.right() - 8.0 };
+        let label = |color: Color| {
+            c.icon(g, icon, rect(r.x, r.y, 46.0, r.h), 17.0, color);
+            c.text(g, name, rect(r.x + 50.0, r.y, r.w - 110.0, r.h), 14.5, 500, color, Align::Left);
+            let pct = format!("{}", (v * 100.0).round());
+            c.text(g, &pct, rect(r.right() - 58.0, r.y, 42.0, r.h), 12.5, 500, color, Align::Right);
+        };
+        if split > r.x {
+            c.clip(rect(r.x, r.y, split - r.x, r.h), || label(INK));
+        }
+        c.clip(rect(split, r.y, r.right() - split, r.h), || label(white(0.92)));
+    }
+}
+
+impl View for Panel {
+    fn pop(&self) -> &Pop {
+        &self.pop
+    }
+    fn pop_mut(&mut self) -> &mut Pop {
+        &mut self.pop
+    }
+    fn height(&self) -> f32 {
+        self.layout().height.min(MAX_HEIGHT)
+    }
+    fn opened(&mut self, c: &Ctx) {
+        self.reset();
+        c.system.send(Cmd::Refresh);
+        c.system.brightness(None);
+        let s = c.system.state.lock().unwrap().clone();
+        self.set_state(s);
+    }
+    fn closed(&mut self) {
+        self.reset();
+    }
+    fn on_state(&mut self, _: &Ctx, s: State) -> Do {
+        self.set_state(s);
+        Do::Paint
+    }
+    fn on_tick(&mut self, c: &Ctx) -> Do {
+        c.system.send(Cmd::Refresh);
+        Do::Paint
+    }
+    fn on_release(&mut self, _: &Ctx, _: f32, _: f32) -> Do {
+        self.drag = None;
+        Do::Nothing
+    }
+    fn on_move(&mut self, c: &Ctx, x: f32, y: f32) -> Do {
+        if let Some(i) = self.drag {
+            self.slide(c, i, x);
+            return Do::Paint;
+        }
+        let hot = self.hit(x, y).map(|h| h.0);
+        if std::mem::replace(&mut self.hot, hot) == hot { Do::Nothing } else { Do::Paint }
+    }
+
+    fn on_click(&mut self, c: &Ctx, x: f32, y: f32) -> Do {
         let Some((hot, _)) = self.hit(x, y) else { return Do::Nothing };
         if !matches!(hot, Hot::Action(_)) {
             self.armed = None;
@@ -236,7 +317,7 @@ impl Panel {
         Do::Paint
     }
 
-    pub fn on_wheel(&mut self, c: &Ctx, x: f32, y: f32, up: bool) -> Do {
+    fn on_wheel(&mut self, c: &Ctx, x: f32, y: f32, up: bool) -> Do {
         let i = match self.hit(x, y) {
             Some((Hot::Slider(i) | Hot::Mute(i), _)) => i,
             Some((Hot::Device(_), _)) => {
@@ -254,26 +335,15 @@ impl Panel {
         Do::Paint
     }
 
-    /// Icon, label and state; `None` means this PC does not have it.
-    fn toggle(&self, i: usize) -> (char, &'static str, Option<bool>) {
-        let s = &self.state;
-        match i {
-            0 => ('\u{E701}', t("WLAN", "Wi-Fi"), s.wifi),
-            1 => ('\u{E702}', "Bluetooth", s.bluetooth),
-            2 => ('\u{E708}', t("Dunkel", "Dark"), Some(s.dark)),
-            _ => ('\u{EC32}', t("Wach bleiben", "Stay awake"), Some(s.awake)),
-        }
-    }
-
-    pub fn draw(&self, x: &Ctx, height: f32) {
+    fn draw(&self, x: &Ctx, height: f32) {
         let Some(c) = &self.pop.canvas else { return };
-        let g = x.gfx;
+        let g = &x.gfx;
         let l = self.layout();
         c.panel(rect(0.0, 0.0, WIDTH, height), RADIUS, rect(0.0, height - MAX_HEIGHT, WIDTH, MAX_HEIGHT));
 
         let now = unsafe { GetLocalTime() };
         c.dot_text(&format!("{:02}:{:02}", now.wHour, now.wMinute), PAD + 6.0, 26.0, 7.2, white(1.0));
-        c.text(g, &date(&now), rect(PAD + 6.0, 84.0, 280.0, 24.0), 14.5, 400, white(0.72), Align::Left);
+        c.text(g, &long_date(&now), rect(PAD + 6.0, 84.0, 280.0, 24.0), 14.5, 400, white(0.72), Align::Left);
 
         for (hot, r) in &l.spots {
             let hover = self.hot == Some(*hot);
@@ -343,66 +413,4 @@ impl Panel {
             }
         }
     }
-
-    fn draw_action(&self, g: &Gfx, c: &Canvas, p: Power, r: Rect, hover: bool) {
-        let sure = self.armed == Some(p);
-        let (icon, label) = match p {
-            Power::Sleep => ('\u{E708}', t("Energie sparen", "Sleep")),
-            Power::Restart => ('\u{E777}', t("Neu starten", "Restart")),
-            Power::ShutDown => ('\u{E7E8}', t("Herunterfahren", "Shut down")),
-        };
-        c.fill(r, 20.0, if sure { rgba(0.90, 0.30, 0.33, 1.0) } else { white(if hover { 0.18 } else { 0.10 }) });
-        c.icon(g, icon, rect(r.x + 8.0, r.y, 36.0, r.h), 16.0, white(0.95));
-        let label = if sure { format!("{label}? {}", t("Nochmal klicken", "Click again")) } else { label.to_owned() };
-        c.text(g, &label, rect(r.x + 52.0, r.y, r.w - 60.0, r.h), 14.5, 500, white(0.97), Align::Left);
-    }
-
-    fn draw_toggle(&self, g: &Gfx, c: &Canvas, i: usize, r: Rect, hover: bool) {
-        let (icon, label, on) = self.toggle(i);
-        let (back, ink, text) = match on {
-            Some(true) => (white(if hover { 0.88 } else { 0.97 }), INK, white(0.95)),
-            Some(false) => (white(if hover { 0.20 } else { 0.12 }), white(0.92), white(0.65)),
-            None => (white(0.05), white(0.28), white(0.3)),
-        };
-        c.dot(r.x + 28.0, r.y + 28.0, 28.0, back);
-        c.icon(g, icon, r, 21.0, ink);
-        c.text(g, label, rect(r.x - 20.0, r.y + 61.0, r.w + 40.0, 20.0), 12.5, 500, text, Align::Center);
-    }
-
-    fn draw_slider(&self, g: &Gfx, c: &Canvas, i: usize, r: Rect) {
-        let Some((v, muted)) = self.level(i) else { return };
-        let (icon, name) = match i {
-            0 => (if muted { '\u{E74F}' } else { '\u{E767}' }, self.state.out.as_ref().map_or("", |l| &l.name)),
-            1 => (if muted { '\u{F781}' } else { '\u{E720}' }, self.state.mic.as_ref().map_or("", |l| &l.name)),
-            _ => ('\u{E706}', t("Helligkeit", "Brightness")),
-        };
-        let v = if muted { 0.0 } else { v };
-        c.fill(r, 22.0, white(0.13));
-        let on = rect(r.x, r.y, 44.0 + v * (r.w - 44.0), r.h);
-        if !muted {
-            c.fill(on, 22.0, white(0.97));
-        }
-        // The label switches from dark to light exactly where the filled part ends.
-        let split = if muted { r.x } else { on.right() - 8.0 };
-        let label = |color: Color| {
-            c.icon(g, icon, rect(r.x, r.y, 46.0, r.h), 17.0, color);
-            c.text(g, name, rect(r.x + 50.0, r.y, r.w - 110.0, r.h), 14.5, 500, color, Align::Left);
-            let pct = format!("{}", (v * 100.0).round());
-            c.text(g, &pct, rect(r.right() - 58.0, r.y, 42.0, r.h), 12.5, 500, color, Align::Right);
-        };
-        if split > r.x {
-            c.clip(rect(r.x, r.y, split - r.x, r.h), || label(INK));
-        }
-        c.clip(rect(split, r.y, r.right() - split, r.h), || label(white(0.92)));
-    }
-}
-
-/// "Mittwoch, 13. Januar" in the language of the system.
-fn date(now: &SYSTEMTIME) -> String {
-    let mut buf = [0u16; 80];
-    let pattern = if crate::text::german() { w!("dddd, d. MMMM") } else { w!("dddd, MMMM d") };
-    let locale = if crate::text::german() { w!("de-DE") } else { w!("en-US") };
-    // SAFETY: the buffer length is passed along with the buffer.
-    let n = unsafe { GetDateFormatEx(locale, Default::default(), Some(now), pattern, Some(&mut buf), PCWSTR::null()) };
-    String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
 }

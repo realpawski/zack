@@ -4,30 +4,48 @@ pub mod audio;
 pub mod brightness;
 pub mod registry;
 pub mod shell;
+pub mod taskbar;
+pub mod windows;
+pub mod winkey;
 
 use crate::engine::{Image, MSG_SYSTEM, Notify};
+use ::windows::Devices::Radios::{Radio, RadioKind, RadioState};
+use ::windows::Foundation::TypedEventHandler;
+use ::windows::Media::Control::*;
+use ::windows::Win32::Foundation::{LPARAM, WPARAM};
+use ::windows::Win32::System::Com::*;
+use ::windows::Win32::System::Power::*;
+use ::windows::Win32::System::WinRT::CreateStreamOverRandomAccessStream;
+use ::windows::Win32::UI::WindowsAndMessaging::*;
+use ::windows::core::w;
 use audio::{Device, Level};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use windows::Devices::Radios::{Radio, RadioKind, RadioState};
-use windows::Media::Control::*;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::Win32::System::Com::*;
-use windows::Win32::System::Power::*;
-use windows::Win32::System::WinRT::CreateStreamOverRandomAccessStream;
-use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::w;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Default)]
 pub struct Media {
     pub title: String,
     pub artist: String,
     pub playing: bool,
+    /// Position and length in seconds, as they were at `seen`.
+    pub at: f64,
+    pub length: f64,
+    pub seen: Option<Instant>,
     pub art: Option<Arc<Image>>,
+}
+
+impl Media {
+    pub fn position(&self) -> f64 {
+        let run = if self.playing { self.seen.map_or(0.0, |s| s.elapsed().as_secs_f64()) } else { 0.0 };
+        (self.at + run).min(self.length)
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct State {
+    /// Charge in percent and whether it is charging; `None` without a battery.
+    pub battery: Option<(u8, bool)>,
     pub out: Option<Level>,
     pub mic: Option<Level>,
     pub outputs: Vec<Device>,
@@ -54,6 +72,10 @@ pub enum Cmd {
     Previous,
     PlayPause,
     Next,
+    /// Jump to a position in seconds.
+    Seek(f64),
+    /// A player started, stopped or changed its track.
+    MediaChanged,
 }
 
 pub struct System {
@@ -68,7 +90,8 @@ impl System {
         let (cmds, rx) = channel();
         let (bright, brx) = channel();
         let (a, b) = (state.clone(), state.clone());
-        std::thread::spawn(move || run(rx, a, n));
+        let again = cmds.clone();
+        std::thread::spawn(move || run(rx, again, a, n));
         // Monitors answer slowly over DDC, so they get their own thread.
         std::thread::spawn(move || run_brightness(brx, b, n));
         System { state, cmds, bright }
@@ -98,20 +121,24 @@ fn run_brightness(rx: Receiver<Option<f32>>, state: Arc<Mutex<State>>, n: Notify
     }
 }
 
-fn run(rx: Receiver<Cmd>, state: Arc<Mutex<State>>, n: Notify) {
+fn run(rx: Receiver<Cmd>, again: Sender<Cmd>, state: Arc<Mutex<State>>, n: Notify) {
     // SAFETY: once, on our own thread.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
     let mut art_of = (String::new(), None);
+    let mut watch = MediaWatch::new(again);
     while let Ok(c) = rx.recv() {
         let mut list = vec![c];
         list.extend(rx.try_iter());
         for (i, c) in list.iter().enumerate() {
             // While a slider moves only its latest position matters.
             let same = |o: &Cmd| std::mem::discriminant(o) == std::mem::discriminant(c);
-            if matches!(c, Cmd::Output(_) | Cmd::Mic(_) | Cmd::Refresh) && list[i + 1..].iter().any(same) {
+            if matches!(c, Cmd::Output(_) | Cmd::Mic(_) | Cmd::Refresh | Cmd::MediaChanged) && list[i + 1..].iter().any(same) {
                 continue;
+            }
+            if *c == Cmd::MediaChanged {
+                watch.follow();
             }
             handle(c, &state);
         }
@@ -122,11 +149,59 @@ fn run(rx: Receiver<Cmd>, state: Arc<Mutex<State>>, n: Notify) {
     }
 }
 
+type Manager = GlobalSystemMediaTransportControlsSessionManager;
+type Session = GlobalSystemMediaTransportControlsSession;
+
+/// Lets Windows tell us about music, so nobody has to ask every second.
+struct MediaWatch {
+    tell: Sender<Cmd>,
+    manager: Option<Manager>,
+    session: Option<Session>,
+}
+
+impl MediaWatch {
+    fn new(tell: Sender<Cmd>) -> MediaWatch {
+        let manager = Manager::RequestAsync().and_then(|r| r.join()).ok();
+        let mut w = MediaWatch { tell, manager, session: None };
+        if let Some(m) = &w.manager {
+            let tell = w.tell.clone();
+            let _ = m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = tell.send(Cmd::MediaChanged);
+                Ok(())
+            }));
+        }
+        w.follow();
+        w
+    }
+
+    /// Listens to the player that is in front now.
+    fn follow(&mut self) {
+        let now = self.manager.as_ref().and_then(|m| m.GetCurrentSession().ok());
+        if now == self.session {
+            return;
+        }
+        if let Some(s) = &now {
+            let tell = self.tell.clone();
+            let _ = s.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = tell.send(Cmd::MediaChanged);
+                Ok(())
+            }));
+            let tell = self.tell.clone();
+            let _ = s.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = tell.send(Cmd::MediaChanged);
+                Ok(())
+            }));
+        }
+        self.session = now;
+    }
+}
+
 const THEME: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
 fn handle(c: &Cmd, state: &Mutex<State>) {
     match c {
-        Cmd::Refresh => {}
+        Cmd::Refresh | Cmd::MediaChanged => {}
+        Cmd::Seek(x) => with_media(|s| s.TryChangePlaybackPositionAsync((x * 1e7) as i64)?.join()),
         Cmd::Output(x) => audio::set_output(*x),
         Cmd::Mic(x) => audio::set_input(*x),
         Cmd::MuteOutput => audio::mute_output(),
@@ -169,8 +244,17 @@ fn refresh(state: &Mutex<State>, art_of: &mut (String, Option<Arc<Image>>)) {
     let (out, mic, outputs) = (audio::output(), audio::input(), audio::outputs());
     let (wifi, bluetooth) = (radio_state(RadioKind::WiFi), radio_state(RadioKind::Bluetooth));
     let media = media(art_of).ok().flatten();
+    let battery = battery();
     let mut s = state.lock().unwrap();
+    s.battery = battery;
     (s.out, s.mic, s.outputs, s.wifi, s.bluetooth, s.media, s.dark) = (out, mic, outputs, wifi, bluetooth, media, is_dark());
+}
+
+fn battery() -> Option<(u8, bool)> {
+    let mut p = SYSTEM_POWER_STATUS::default();
+    // SAFETY: valid out pointer.
+    unsafe { GetSystemPowerStatus(&mut p) }.ok()?;
+    (p.BatteryFlag & 128 == 0 && p.BatteryLifePercent <= 100).then_some((p.BatteryLifePercent, p.ACLineStatus == 1))
 }
 
 fn radio(kind: RadioKind) -> Option<Radio> {
@@ -194,18 +278,18 @@ fn toggle_radio(kind: RadioKind) {
     }
 }
 
-fn session() -> windows::core::Result<GlobalSystemMediaTransportControlsSession> {
+fn session() -> ::windows::core::Result<GlobalSystemMediaTransportControlsSession> {
     GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?.GetCurrentSession()
 }
 
-fn with_media(f: impl Fn(&GlobalSystemMediaTransportControlsSession) -> windows::core::Result<bool>) {
+fn with_media(f: impl Fn(&GlobalSystemMediaTransportControlsSession) -> ::windows::core::Result<bool>) {
     if let Ok(s) = session() {
         let _ = f(&s);
-        std::thread::sleep(std::time::Duration::from_millis(120)); // let the player report its new state
+        std::thread::sleep(Duration::from_millis(120)); // let the player report its new state
     }
 }
 
-fn media(art_of: &mut (String, Option<Arc<Image>>)) -> windows::core::Result<Option<Media>> {
+fn media(art_of: &mut (String, Option<Arc<Image>>)) -> ::windows::core::Result<Option<Media>> {
     let Ok(s) = session() else { return Ok(None) };
     let p = s.TryGetMediaPropertiesAsync()?.join()?;
     let (title, artist) = (p.Title()?.to_string_lossy(), p.Artist()?.to_string_lossy());
@@ -222,7 +306,22 @@ fn media(art_of: &mut (String, Option<Arc<Image>>)) -> windows::core::Result<Opt
         });
         *art_of = (key, art.map(Arc::new));
     }
-    Ok(Some(Media { title, artist, playing, art: art_of.1.clone() }))
+    let (mut at, mut length) = (0.0, 0.0);
+    if let Ok(t) = s.GetTimelineProperties() {
+        at = t.Position().map_or(0.0, |x| x.duration as f64 / 1e7);
+        length = t.EndTime().map_or(0.0, |x| x.duration as f64 / 1e7);
+        // Players report their position only now and then; add what has passed since.
+        if let (true, Ok(then)) = (playing, t.LastUpdatedTime()) {
+            // SAFETY: no arguments.
+            let now = unsafe { ::windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+            let now = (now.dwHighDateTime as i64) << 32 | now.dwLowDateTime as i64;
+            let passed = (now - then.universal_time) as f64 / 1e7;
+            if (0.0..86400.0).contains(&passed) {
+                at += passed;
+            }
+        }
+    }
+    Ok(Some(Media { title, artist, playing, at, length, seen: Some(Instant::now()), art: art_of.1.clone() }))
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -252,11 +351,11 @@ pub fn power(p: Power) {
 pub fn lock() {
     // SAFETY: plain call.
     unsafe {
-        let _ = windows::Win32::System::Shutdown::LockWorkStation();
+        let _ = ::windows::Win32::System::Shutdown::LockWorkStation();
     }
 }
 
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+pub const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 pub fn autostart() -> bool {
     registry::exists(RUN, "Zack")

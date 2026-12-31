@@ -5,6 +5,8 @@ use crate::index::search::terms_of;
 use crate::index::usn::Catchup;
 use crate::index::{self, Filter, Index, Kind, scan};
 use crate::sys::shell;
+use crate::text::t;
+use crate::ui::Which;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
@@ -17,6 +19,8 @@ pub const MSG_RESULTS: u32 = WM_APP + 1;
 pub const MSG_IMAGES: u32 = WM_APP + 2;
 pub const MSG_STATUS: u32 = WM_APP + 3;
 pub const MSG_SYSTEM: u32 = WM_APP + 4;
+/// Something a window was waiting for in the background is there.
+pub const MSG_NEWS: u32 = WM_APP + 5;
 
 #[derive(Clone, Copy)]
 pub struct Notify(isize);
@@ -37,6 +41,8 @@ pub enum Target {
     App(String),
     File(String),
     Web(String),
+    /// One of our own windows.
+    Tool(Which),
 }
 
 #[derive(Clone, Debug)]
@@ -99,9 +105,27 @@ pub struct Engine {
 
 pub const MAX_ROWS: usize = 60;
 
+/// Zack's own windows can be found like any app, in the language of the user or in English.
+fn tools() -> [(&'static str, &'static str, Which); 7] {
+    [
+        ("Quick settings", t("Quick settings"), Which::Panel),
+        ("Music", t("Music"), Which::Hub),
+        ("Timer", t("Timer"), Which::Timer),
+        ("Week planner", t("Week planner"), Which::Planner),
+        ("Downloader", t("Downloader"), Which::Loader),
+        ("Board", t("Board"), Which::Board),
+        ("Settings", t("Settings"), Which::Settings),
+    ]
+}
+
 impl Engine {
-    pub fn start(hwnd: HWND, dir: PathBuf) -> (Arc<Engine>, std::thread::JoinHandle<()>) {
-        let e = Arc::new(Engine {
+    /// An engine that does nothing, for the installer and for screenshots.
+    pub fn idle(hwnd: HWND) -> Arc<Engine> {
+        Arc::new(Engine::new(hwnd, PathBuf::new()))
+    }
+
+    fn new(hwnd: HWND, dir: PathBuf) -> Engine {
+        Engine {
             notify: Notify::new(hwnd),
             dir,
             index: RwLock::new(None),
@@ -119,7 +143,11 @@ impl Engine {
             poke: (Mutex::new(false), Condvar::new()),
             scanning: RwLock::new(None),
             entries: AtomicU32::new(0),
-        });
+        }
+    }
+
+    pub fn start(hwnd: HWND, dir: PathBuf) -> (Arc<Engine>, std::thread::JoinHandle<()>) {
+        let e = Arc::new(Engine::new(hwnd, dir));
         let (a, b, c) = (e.clone(), e.clone(), e.clone());
         std::thread::spawn(move || a.search_loop());
         std::thread::spawn(move || b.image_loop());
@@ -344,6 +372,23 @@ impl Engine {
         if terms.is_empty() {
             return Default::default();
         }
+        let tools = tools().into_iter().filter(|x| {
+            let mut name = Vec::new();
+            fold_into(x.1, &mut name);
+            name.push(b' ');
+            fold_into(x.0, &mut name);
+            terms.iter().all(|t| memchr::memmem::find_iter(&name, t).any(|at| at == 0 || name[at - 1] == b' '))
+        });
+        // Whoever types the beginning of a name means the tool; otherwise real apps come first.
+        let mut begins = Vec::new();
+        let mut own = Vec::new();
+        for (en, name, which) in tools {
+            let mut title = Vec::new();
+            fold_into(name, &mut title);
+            let first = title.starts_with(&terms[0]) || en.to_lowercase().as_bytes().starts_with(&terms[0]);
+            let row = Row { title: name.into(), sub: "Zack".into(), kind: Kind::App, target: Target::Tool(which) };
+            if first { begins.push(row) } else { own.push(row) }
+        }
         let apps = self.apps.read().unwrap();
         let mut hits: Vec<(usize, usize, &App)> = apps
             .iter()
@@ -362,7 +407,8 @@ impl Engine {
             .collect();
         hits.sort_by_key(|h| (h.0, h.1));
         let row = |a: &App| Row { title: a.name.clone(), sub: "App".into(), kind: Kind::App, target: Target::App(a.id.clone()) };
-        let first = hits.iter().filter(|h| h.0 < 2).take(4).map(|h| row(h.2)).collect();
+        let near = hits.iter().filter(|h| h.0 < 2).take(4).map(|h| row(h.2));
+        let first = begins.into_iter().chain(near).chain(own).collect();
         let rest = hits.iter().filter(|h| h.0 == 2).take(4).map(|h| row(h.2)).collect();
         (first, rest)
     }
@@ -393,7 +439,7 @@ impl Engine {
                         Some(_) if matches!(kind, Kind::App | Kind::Picture | Kind::Video) => (p, shell::image(p)),
                         Some(_) => (p, None),
                     },
-                    Target::Web(_) => continue,
+                    Target::Web(_) | Target::Tool(_) => continue,
                 };
                 self.images.lock().unwrap().insert(key.clone(), image);
                 self.notify.send(MSG_IMAGES);

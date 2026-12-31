@@ -1,10 +1,10 @@
 //! Renders the windows with invented content, for the README and for checking the design.
 
 use super::*;
-use crate::engine::{Results, Row, Target};
+use crate::engine::{Image, Results, Row};
 use crate::index::Kind;
+use crate::sys::Media;
 use crate::sys::audio::{Device, Level};
-use crate::sys::{Media, State};
 
 pub struct Shot {
     pub name: &'static str,
@@ -14,32 +14,62 @@ pub struct Shot {
     pub pixels: Vec<u8>,
 }
 
+/// A soft abstract picture, so no real photo is needed.
+fn art(seed: u32) -> Image {
+    const N: u32 = 240;
+    let s = seed as f32;
+    let px = (0..N * N).flat_map(|i| {
+        let (x, y) = ((i % N) as f32 / N as f32, (i / N) as f32 / N as f32);
+        let hill = |at: f32, f: f32| ((x * f + s * 1.7).sin() * 0.08 + at - y < 0.0) as u8 as f32;
+        let sun = (1.0 - ((x - 0.3 - s * 0.13 % 0.4).powi(2) + (y - 0.32).powi(2)).sqrt() * 3.2).clamp(0.0, 1.0);
+        let c = |p: f32| 0.42 + 0.34 * (s * 1.9 + p + y * 1.6).sin() + sun * 0.4 - 0.16 * hill(0.62, 5.0) - 0.16 * hill(0.8, 9.0);
+        [c(0.4), c(2.1), c(3.9)].map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8).into_iter().chain([255])
+    });
+    Image { width: N, height: N, pixels: px.collect() }
+}
+
 /// `wallpaper` returns BGR for a position between 0 and 1.
 pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<Shot>> {
     let gfx = Gfx::new()?;
     let glass = |w: f32, h: f32| {
-        let (sw, sh) = ((w / 10.0) as u32, (h / 10.0) as u32);
+        let (sw, sh) = ((w / 10.0) as u32, ((h / 10.0) as u32).max(4));
         let px = (0..sw * sh).flat_map(|i| {
             let [b, g, r] = wallpaper((i % sw) as f32 / sw as f32, (i / sw) as f32 / sh as f32);
             [b, g, r, 255]
         });
         Glass::from_pixels(sw, sh, px.collect())
     };
-    let none = HWND::default();
-    let canvas =
-        |w: f32, h: f32| Canvas::new(&gfx, ((w + 2.0 * MARGIN) * scale) as i32, ((h + 2.0 * MARGIN) * scale) as i32, scale, &glass(w, h));
+    let canvas = |g: &Gfx, w: f32, h: f32, m: f32| {
+        let mut c = Canvas::new(g, ((w + 2.0 * m) * scale) as i32, ((h + 2.0 * m) * scale) as i32, scale, &glass(w, h))?;
+        c.margin = m;
+        Ok::<_, windows::core::Error>(c)
+    };
     let shot = |name, c: &Canvas| Shot { name, width: c.w as u32, height: c.h as u32, pixels: c.pixels() };
-    let dir = std::env::temp_dir().join("zack-preview");
-    let (engine, _) = Engine::start(none, dir.join("none-needed"));
-    engine.quit();
-    let system = System::start(Notify::new(none));
-    let config = Config::default();
-    let ctx = Ctx { gfx: &gfx, engine: &engine, system: &system, config: &config };
+    let none = HWND::default();
+    let config = Config { win_key: true, bar: true, notch: true, ..Default::default() };
+    let mut views = make_views(none, &config, false, &|_, _| Ok(none))?;
+    let ctx = Ctx {
+        gfx,
+        engine: Engine::idle(none),
+        system: System::start(Notify::new(none)),
+        config: config.clone(),
+        timer: Cell::default(),
+        caret_on: Cell::new(true),
+    };
     let mut out = Vec::new();
+    let mut take = |name, v: &mut dyn View| {
+        let c = v.pop().canvas.as_ref().unwrap();
+        c.begin(0.0);
+        v.draw(&ctx, v.height());
+        c.finish();
+        out.push(shot(name, c));
+    };
+    for w in Which::WINDOWS {
+        let p = views.get(w).pop_mut();
+        p.canvas = Some(canvas(&ctx.gfx, p.width, p.max_height, MARGIN)?);
+    }
 
-    let mut s = Search::new(Pop::new(none, search::WIDTH, search::HEIGHT, false));
-    s.pop.canvas = Some(canvas(search::WIDTH, search::HEIGHT)?);
-    for (name, text) in [("bar", ""), ("search", "mood")] {
+    for (name, text) in [("start", ""), ("search", "mood")] {
         let rows = [
             ("moodboard final.jpg", "Pictures › Room", Kind::Picture),
             ("Mood", "Pictures", Kind::Folder),
@@ -48,30 +78,29 @@ pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<
             ("mood for the kitchen.docx", "Documents › Home", Kind::Document),
             ("moodlight.rs", "Projects › lamp › src", Kind::Code),
         ];
-        let mut rows: Vec<Row> = rows
-            .iter()
-            .map(|r| Row { title: r.0.into(), sub: r.1.into(), kind: r.2, target: Target::File(format!("C:\\{}", r.0)) })
-            .collect();
-        rows.push(Row {
-            title: text.into(),
-            sub: t("Im Web suchen", "Search the web").into(),
-            kind: Kind::File,
-            target: Target::Web(String::new()),
-        });
-        s.demo(text, Results { query: text.into(), rows, total: 185, took: Duration::from_micros(7100) });
-        let c = s.pop.canvas.as_ref().unwrap();
-        c.begin(0.0);
-        s.draw(&ctx, s.height());
-        c.finish();
-        out.push(shot(name, c));
+        let row =
+            |r: &(&str, &str, Kind)| Row { title: r.0.into(), sub: r.1.into(), kind: r.2, target: Target::File(format!("C:\\{}", r.0)) };
+        let mut rows: Vec<Row> = rows.iter().map(row).collect();
+        let web = Target::Web(String::new());
+        rows.push(Row { title: text.into(), sub: t("Search the web").into(), kind: Kind::File, target: web });
+        views.search.demo(text, Results { query: text.into(), rows, total: 185, took: Duration::from_micros(7100) });
+        take(name, &mut views.search);
     }
 
-    let mut p = Panel::new(Pop::new(none, panel::WIDTH, panel::MAX_HEIGHT, true));
-    p.pop.canvas = Some(canvas(panel::WIDTH, panel::MAX_HEIGHT)?);
     let level = |name: &str, value| Some(Level { name: name.into(), value, muted: false });
-    p.on_state(State {
-        out: level(t("Kopfhörer", "Headphones"), 0.62),
-        mic: level(t("Mikrofon", "Desk microphone"), 0.8),
+    let media = Media {
+        title: "Slow Bloom".into(),
+        artist: "Mochi & the Rain".into(),
+        playing: true,
+        at: 64.0,
+        length: 180.0,
+        seen: None,
+        art: Some(Arc::new(art(3))),
+    };
+    let state = State {
+        battery: Some((80, false)),
+        out: level("Headphones", 0.62),
+        mic: level("Desk microphone", 0.8),
         outputs: vec![
             Device { id: "a".into(), name: "A".into(), active: true },
             Device { id: "b".into(), name: "B".into(), active: false },
@@ -81,13 +110,53 @@ pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<
         bluetooth: Some(true),
         dark: true,
         awake: false,
-        media: Some(Media { title: "Slow Bloom".into(), artist: "Mochi & the Rain".into(), playing: true, art: None }),
+        media: Some(media),
+    };
+    views.panel.on_state(&ctx, state.clone());
+    take("panel", &mut views.panel);
+    take("settings", &mut views.settings);
+
+    views.hub.on_state(&ctx, state.clone());
+    take("music", &mut views.hub);
+    views.hub.page = Page::Timer;
+    take("timer", &mut views.hub);
+
+    let week = [
+        (0, 4, "Desk tour"),
+        (1, 3, "Book club"),
+        (2, 3, "Study with me"),
+        (3, 2, "Room makeover"),
+        (4, 1, "Tokyo list"),
+        (4, 2, "Playlist night"),
+        (6, 0, "Call grandma"),
+    ];
+    views.planner.demo(&week, &art);
+    take("planner", &mut views.planner);
+
+    views.loader.demo(&art);
+    take("downloader", &mut views.loader);
+
+    let cat = "270 300 262 262 280 274 300 274 318 262 310 300 316 340 312 380 268 380 264 340 270 300";
+    let board = format!(
+        "box\t0\t330 130 330 220\t\nbox\t0\t450 350 90 34\t\nbox\t1\t200 384 560 34\t\nbox\t2\t220 320 64 64\t\npen\t1\t{}\t\n\
+         note\t2\t120 470 220 100\tlamp that looks like the moon\ntext\t1\t560 500 160 36\tcat goes here\narrow\t0\t640 490 690 430\t\npicture\t0\t800 110 190 190\ta\n",
+        cat.split(' ')
+            .enumerate()
+            .map(|(i, n)| (n.parse::<f32>().unwrap() + if i % 2 == 0 { 400.0 } else { 4.0 }).to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    views.board.demo(&board, &art);
+    take("board", &mut views.board);
+
+    let c = canvas(&ctx.gfx, 1440.0, bar::STRIP + 6.0, 0.0)?;
+    let mut c = c;
+    c.shadow = 5.0;
+    let apps = [("a", 1), ("b", 3), ("c", 0), ("d", 1), ("e", 0), ("f", 1)];
+    Bar::demo(&ctx, &c, state, &apps, &|k| {
+        let i = art(k.as_bytes()[0] as u32);
+        c.upload(i.width, i.height, &i.pixels)
     });
-    let c = p.pop.canvas.as_ref().unwrap();
-    let h = p.height();
-    c.begin(panel::MAX_HEIGHT - h);
-    p.draw(&ctx, h);
-    c.finish();
-    out.push(shot("panel", c));
+    out.push(shot("bar", &c));
     Ok(out)
 }

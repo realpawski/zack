@@ -3,12 +3,19 @@
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::core::w;
+use zack::sys::taskbar;
 use zack::ui::Start;
-use zack::{install, ui};
+use zack::{config, install, text, ui};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |a: &str| args.iter().any(|x| x == a);
+    if let Some(pid) = args.iter().position(|a| a == "--guard").and_then(|i| args.get(i + 1)?.parse().ok()) {
+        return taskbar::guard(pid);
+    }
+    if let Some(c) = config::load() {
+        text::set_lang(c.lang);
+    }
 
     if has("--uninstall") {
         if let Err(e) = install::uninstall(has("--silent")) {
@@ -21,12 +28,8 @@ fn main() {
         return;
     }
     if has("--install") || install::is_setup() {
-        match install::install(has("--silent")) {
-            Ok(Some(exe)) => {
-                let _ = std::process::Command::new(exe).spawn();
-            }
-            Ok(None) => {}
-            Err(e) => install::report(&e),
+        if let Err(e) = install::run(has("--silent")) {
+            install::report(&e);
         }
         return;
     }
@@ -34,13 +37,15 @@ fn main() {
     // SAFETY: the mutex lives until the process ends.
     let running = unsafe { CreateMutexW(None, false, w!("Local\\ZackIsRunning")).is_ok() && GetLastError() == ERROR_ALREADY_EXISTS };
     if running {
-        install::tell_running(has("--panel") as usize);
+        install::tell_running(if has("--settings") { 3 } else { has("--panel") as usize });
         return;
     }
     let start = if has("--background") {
         Start::Quiet
     } else if has("--panel") {
         Start::Panel
+    } else if has("--settings") {
+        Start::Settings
     } else {
         Start::Search
     };

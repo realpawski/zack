@@ -1,9 +1,9 @@
 //! Installing means: copy one file into the user's own program folder. No admin rights needed.
 
 use crate::config;
-use crate::sys::{registry, set_autostart, shell};
-use crate::text::{t, wide};
-use crate::ui::{MAIN_CLASS, MSG_COMMAND};
+use crate::sys::{RUN, registry, set_autostart, shell, taskbar};
+use crate::text::{set_lang, t, wide};
+use crate::ui::{self, MAIN_CLASS, MSG_COMMAND, Start};
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -39,8 +39,10 @@ pub fn tell_running(cmd: usize) -> bool {
     }
 }
 
-fn stop_running() {
-    if tell_running(2) {
+/// Returns whether a copy was running.
+fn stop_running() -> bool {
+    let running = tell_running(2);
+    if running {
         for _ in 0..50 {
             std::thread::sleep(Duration::from_millis(100));
             // SAFETY: plain window lookup.
@@ -50,6 +52,7 @@ fn stop_running() {
         }
         std::thread::sleep(Duration::from_millis(300)); // until the file is free
     }
+    running
 }
 
 /// The downloaded file is called ZackSetup.exe; that name alone turns it into the installer.
@@ -57,27 +60,33 @@ pub fn is_setup() -> bool {
     std::env::current_exe().ok().and_then(|p| Some(p.file_stem()?.to_string_lossy().to_lowercase().contains("setup"))).unwrap_or(false)
 }
 
-/// Returns the installed program, or `None` when the user declined.
-pub fn install(silent: bool) -> io::Result<Option<PathBuf>> {
-    let missing = || io::Error::other("no user profile");
-    let dir = dir().ok_or_else(missing)?;
-    if !silent {
-        let q = t(
-            "Zack installieren?\n\nEs landet nur in deinem Benutzerordner, startet mit Windows und braucht keine Adminrechte.",
-            "Install Zack?\n\nIt only goes into your user folder, starts with Windows and needs no admin rights.",
-        );
-        if ask(q, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK {
-            return Ok(None);
+/// Lets the user choose the settings, installs, and starts the program.
+pub fn run(silent: bool) -> io::Result<()> {
+    let was_running = stop_running(); // its shortcuts would get in the way while choosing new ones
+    let choice = if silent { Some((None, true)) } else { ui::run(Start::Setup).map_err(io::Error::other)?.map(|(c, a)| (Some(c), a)) };
+    let Some((settings, autostart)) = choice else {
+        if let Some(exe) = dir().map(|d| d.join("zack.exe")).filter(|e| was_running && e.exists()) {
+            std::process::Command::new(exe).arg("--background").spawn()?;
         }
+        return Ok(());
+    };
+    if let Some(c) = &settings {
+        config::save(c)?;
+        set_lang(c.lang);
     }
-    stop_running();
+    let exe = install(autostart)?;
+    std::process::Command::new(exe).spawn()?;
+    Ok(())
+}
+
+fn install(autostart: bool) -> io::Result<PathBuf> {
+    let dir = dir().ok_or_else(|| io::Error::other("no user profile"))?;
     std::fs::create_dir_all(&dir)?;
     let exe = dir.join("zack.exe");
     std::fs::copy(std::env::current_exe()?, &exe)?;
     shell::init_com();
     if let Some(l) = link() {
-        shell::shortcut(&l, &exe, t("Dateien, Apps und Schnelleinstellungen", "Files, apps and quick settings"))
-            .map_err(io::Error::other)?;
+        shell::shortcut(&l, &exe, t("Files, apps and quick settings")).map_err(io::Error::other)?;
     }
     let p = exe.display().to_string();
     for (name, value) in [
@@ -93,15 +102,19 @@ pub fn install(silent: bool) -> io::Result<Option<PathBuf>> {
     for (name, value) in [("NoModify", 1), ("NoRepair", 1), ("EstimatedSize", std::fs::metadata(&exe)?.len() as u32 / 1024)] {
         registry::set_u32(UNINSTALL, name, value);
     }
-    registry::set_text(r"Software\Microsoft\Windows\CurrentVersion\Run", "Zack", &format!("\"{p}\" --background"));
-    Ok(Some(exe))
+    set_autostart(false);
+    if autostart {
+        registry::set_text(RUN, "Zack", &format!("\"{p}\" --background"));
+    }
+    Ok(exe)
 }
 
 pub fn uninstall(silent: bool) -> io::Result<()> {
-    if !silent && ask(t("Zack und den Suchindex entfernen?", "Remove Zack and its search index?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
+    if !silent && ask(t("Remove Zack and its search index? Your week plan and board stay."), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
     stop_running();
+    taskbar::restore();
     set_autostart(false);
     registry::delete_key(UNINSTALL);
     if let Some(l) = link() {
@@ -132,5 +145,5 @@ pub fn uninstall(silent: bool) -> io::Result<()> {
 }
 
 pub fn report(e: &dyn std::fmt::Display) {
-    ask(&format!("{}\n\n{e}", t("Das hat nicht geklappt.", "That did not work.")), MB_ICONERROR);
+    ask(&format!("{}\n\n{e}", t("That did not work.")), MB_ICONERROR);
 }

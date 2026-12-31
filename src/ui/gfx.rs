@@ -66,19 +66,28 @@ pub enum Align {
     Right,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Font {
+    Text,
+    Icon,
+    /// Text over several lines, starting at the top.
+    Block,
+}
+
 pub struct Gfx {
     d2d: ID2D1Factory,
     dw: IDWriteFactory,
     text_font: HSTRING,
     icon_font: HSTRING,
-    formats: RefCell<HashMap<(bool, u32, i32), IDWriteTextFormat>>,
+    formats: RefCell<HashMap<(Font, u32, i32), IDWriteTextFormat>>,
+    round: ID2D1StrokeStyle,
 }
 
 impl Gfx {
     pub fn new() -> Result<Gfx> {
         // SAFETY: standard factory creation; the font collection outlives its use here.
         unsafe {
-            let d2d = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let mut fonts = None;
             dw.GetSystemFontCollection(&mut fonts, false)?;
@@ -87,7 +96,17 @@ impl Gfx {
                 fonts.as_ref().is_some_and(|f| f.FindFamilyName(PCWSTR(n.as_ptr()), &mut i, &mut yes).is_ok() && yes.as_bool())
             };
             let pick = |list: [&str; 2]| HSTRING::from(if has(list[0]) { list[0] } else { list[1] });
+            let round = d2d.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    ..Default::default()
+                },
+                None,
+            )?;
             Ok(Gfx {
+                round,
                 text_font: pick(["Segoe UI Variable Display", "Segoe UI"]),
                 icon_font: pick(["Segoe Fluent Icons", "Segoe MDL2 Assets"]),
                 d2d,
@@ -97,16 +116,16 @@ impl Gfx {
         }
     }
 
-    fn format(&self, icon: bool, size: f32, weight: i32) -> Result<IDWriteTextFormat> {
-        let key = (icon, (size * 4.0) as u32, weight);
+    fn format(&self, font: Font, size: f32, weight: i32) -> Result<IDWriteTextFormat> {
+        let key = (font, (size * 4.0) as u32, weight);
         if let Some(f) = self.formats.borrow().get(&key) {
             return Ok(f.clone());
         }
-        let font = if icon { &self.icon_font } else { &self.text_font };
+        let family = if font == Font::Icon { &self.icon_font } else { &self.text_font };
         // SAFETY: valid strings; plain COM calls.
         let f = unsafe {
             let f = self.dw.CreateTextFormat(
-                font,
+                family,
                 None,
                 DWRITE_FONT_WEIGHT(weight),
                 DWRITE_FONT_STYLE_NORMAL,
@@ -114,8 +133,12 @@ impl Gfx {
                 size,
                 w!(""),
             )?;
-            f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            if font == Font::Block {
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            } else {
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            }
             let dots = self.dw.CreateEllipsisTrimmingSign(&f)?;
             f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 }, &dots)?;
             f
@@ -130,11 +153,24 @@ impl Gfx {
         let mut m = DWRITE_TEXT_METRICS::default();
         // SAFETY: plain COM calls with a valid out pointer.
         unsafe {
-            if let Ok(l) = self.format(false, size, weight).and_then(|f| self.dw.CreateTextLayout(&text, &f, 1e5, 100.0)) {
+            if let Ok(l) = self.format(Font::Text, size, weight).and_then(|f| self.dw.CreateTextLayout(&text, &f, 1e5, 100.0)) {
                 let _ = l.GetMetrics(&mut m);
             }
         }
         m.widthIncludingTrailingWhitespace
+    }
+
+    /// Height of a text that wraps at `width`.
+    pub fn block_height(&self, s: &str, size: f32, weight: i32, width: f32) -> f32 {
+        let text: Vec<u16> = s.encode_utf16().collect();
+        let mut m = DWRITE_TEXT_METRICS::default();
+        // SAFETY: as above.
+        unsafe {
+            if let Ok(l) = self.format(Font::Block, size, weight).and_then(|f| self.dw.CreateTextLayout(&text, &f, width, 1e4)) {
+                let _ = l.GetMetrics(&mut m);
+            }
+        }
+        m.height
     }
 }
 
@@ -285,6 +321,9 @@ pub struct Canvas {
     pub w: i32,
     pub h: i32,
     pub accent: Color,
+    /// Empty room around the window body, and how far its shadow reaches.
+    pub margin: f32,
+    pub shadow: f32,
     dc: HDC,
     bmp: HBITMAP,
     old: HGDIOBJ,
@@ -328,10 +367,16 @@ impl Canvas {
             rt.BindDC(dc, &RECT { left: 0, top: 0, right: w, bottom: h })?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let brush = rt.CreateSolidColorBrush(&white(1.0), None)?;
-            let mut c = Canvas { scale, w, h, accent: glass.accent, dc, bmp, old, rt, brush, glass: None };
+            let mut c = Canvas { scale, w, h, accent: glass.accent, margin: MARGIN, shadow: 17.0, dc, bmp, old, rt, brush, glass: None };
             c.glass = c.upload(glass.w, glass.h, &glass.px);
             Ok(c)
         }
+    }
+
+    /// Replaces the picture of what lies behind the window.
+    pub fn set_glass(&mut self, glass: &Glass) {
+        self.accent = glass.accent;
+        self.glass = self.upload(glass.w, glass.h, &glass.px);
     }
 
     pub fn upload(&self, w: u32, h: u32, px: &[u8]) -> Option<ID2D1Bitmap> {
@@ -346,7 +391,7 @@ impl Canvas {
         // SAFETY: paired with `finish`.
         unsafe {
             self.rt.BeginDraw();
-            self.rt.SetTransform(&Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: MARGIN, m32: MARGIN + top });
+            self.rt.SetTransform(&Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: self.margin, m32: self.margin + top });
             self.rt.Clear(Some(&rgba(0.0, 0.0, 0.0, 0.0)));
         }
     }
@@ -416,8 +461,8 @@ impl Canvas {
     /// `behind` is the area the glass snapshot covers, so it stands still while the window grows.
     pub fn panel(&self, r: Rect, radius: f32, behind: Rect) {
         for i in 0..10 {
-            let d = i as f32 * 1.9;
-            let s = rect(r.x - d, r.y - d + 5.0, r.w + 2.0 * d, r.h + 2.0 * d);
+            let d = i as f32 * self.shadow / 9.0;
+            let s = rect(r.x - d, r.y - d + self.shadow * 0.3, r.w + 2.0 * d, r.h + 2.0 * d);
             self.fill(s, radius + d, rgba(0.0, 0.0, 0.0, 0.028));
         }
         match &self.glass {
@@ -481,12 +526,40 @@ impl Canvas {
 
     #[allow(clippy::too_many_arguments)]
     pub fn text(&self, g: &Gfx, s: &str, r: Rect, size: f32, weight: i32, c: Color, align: Align) {
-        let Ok(f) = g.format(false, size, weight) else { return };
+        let Ok(f) = g.format(Font::Text, size, weight) else { return };
         self.glyphs(&f, s, r, c, align);
     }
 
+    /// Text that wraps, from the top left.
+    pub fn block(&self, g: &Gfx, s: &str, r: Rect, size: f32, weight: i32, c: Color) {
+        let Ok(f) = g.format(Font::Block, size, weight) else { return };
+        self.glyphs(&f, s, r, c, Align::Left);
+    }
+
+    /// A line with round ends through all points.
+    pub fn line(&self, g: &Gfx, points: &[(f32, f32)], width: f32, c: Color) {
+        if let [(x, y)] = points {
+            return self.dot(*x, *y, width / 2.0, c);
+        }
+        let b = self.color(c);
+        for p in points.windows(2) {
+            let v = |p: (f32, f32)| Vector2 { x: p.0, y: p.1 };
+            unsafe { self.rt.DrawLine(v(p[0]), v(p[1]), b, width, &g.round) };
+        }
+    }
+
+    pub fn ellipse(&self, r: Rect, c: Color, outline: Option<f32>) {
+        let e = D2D1_ELLIPSE { point: Vector2 { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 }, radiusX: r.w / 2.0, radiusY: r.h / 2.0 };
+        unsafe {
+            match outline {
+                Some(w) => self.rt.DrawEllipse(&e, self.color(c), w, None),
+                None => self.rt.FillEllipse(&e, self.color(c)),
+            }
+        }
+    }
+
     pub fn icon(&self, g: &Gfx, code: char, r: Rect, size: f32, c: Color) {
-        let Ok(f) = g.format(true, size, 400) else { return };
+        let Ok(f) = g.format(Font::Icon, size, 400) else { return };
         self.glyphs(&f, code.encode_utf8(&mut [0; 4]), r, c, Align::Center);
     }
 
@@ -532,6 +605,7 @@ impl Canvas {
 fn dots(c: char) -> (u32, [u8; 7]) {
     match c {
         '0' => (5, [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110]),
+        '-' => (3, [0, 0, 0, 0b111, 0, 0, 0]),
         '1' => (5, [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110]),
         '2' => (5, [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111]),
         '3' => (5, [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110]),

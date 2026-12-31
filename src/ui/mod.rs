@@ -1,26 +1,43 @@
 //! Windows, input and the tray icon. Everything here runs on one thread and never blocks.
 
+pub mod bar;
+pub mod board;
+pub mod field;
 pub mod gfx;
+pub mod hub;
+pub mod loader;
+pub mod menu;
 pub mod panel;
+mod pictures;
+pub mod planner;
+pub mod pop;
 pub mod preview;
 pub mod search;
+pub mod settings;
 
-use crate::config::{self, Config};
-use crate::engine::{Engine, MSG_IMAGES, MSG_RESULTS, MSG_STATUS, MSG_SYSTEM, Notify};
-use crate::sys::{self, Cmd, System};
-use crate::text::{t, wide};
+use crate::config::{self, Config, Pin};
+use crate::engine::{Engine, MSG_IMAGES, MSG_NEWS, MSG_RESULTS, MSG_STATUS, MSG_SYSTEM, Notify, Target};
+use crate::sys::winkey::WinKey;
+use crate::sys::{self, State, System, taskbar};
+use crate::text::{set_lang, t, wide};
+use bar::Bar;
+use board::Board;
 use gfx::*;
+use hub::{Countdown, Hub, Page};
+use loader::Loader;
+use menu::{Item, Menu, Tip};
 use panel::Panel;
-use search::{Do, Search};
-use std::cell::RefCell;
-use std::sync::Arc;
-use std::sync::OnceLock;
+use planner::Planner;
+use pop::{Place, Pop, Space};
+use search::Search;
+use settings::Settings;
+use std::cell::{Cell, RefCell};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -28,130 +45,197 @@ use windows::core::{PCWSTR, Result, w};
 
 const MSG_TRAY: u32 = WM_APP + 10;
 const MSG_DEACTIVATED: u32 = WM_APP + 11;
-/// Sent by a second copy of the program: wParam 0 search, 1 quick settings, 2 quit.
+/// Sent by a second copy of the program: wParam 0 search, 1 quick settings, 2 quit, 3 settings.
 pub const MSG_COMMAND: u32 = WM_APP + 12;
+pub const MSG_APPBAR: u32 = WM_APP + 13;
 pub const MAIN_CLASS: PCWSTR = w!("ZackMain");
 const POP_CLASS: PCWSTR = w!("ZackWindow");
 
 const TIMER_ANIMATE: usize = 1;
 const TIMER_BLINK: usize = 2;
-const TIMER_PANEL: usize = 3;
+const TIMER_SECOND: usize = 3;
+/// Watches where the mouse is while something waits to slide away.
+const TIMER_WATCH: usize = 4;
+const TIMER_MINUTE: usize = 5;
+const TIMER_GLASS: usize = 6;
+const TIMER_WINDOWS: usize = 7;
 
-pub struct Ctx<'a> {
-    pub gfx: &'a Gfx,
-    pub engine: &'a Engine,
-    pub system: &'a System,
-    pub config: &'a Config,
+const HOT_SEARCH: i32 = 1;
+const HOT_PANEL: i32 = 2;
+/// Win and a key that no keyboard has, sent by the keyboard hook in place of the Windows key.
+const HOT_WIN: i32 = 3;
+
+/// What all windows share.
+pub struct Ctx {
+    pub gfx: Gfx,
+    pub engine: Arc<Engine>,
+    pub system: System,
+    pub config: Config,
+    pub timer: Cell<Countdown>,
+    pub caret_on: Cell<bool>,
 }
 
-/// A window that pops up, animates and goes away again.
-pub struct Pop {
-    pub hwnd: HWND,
-    pub canvas: Option<Canvas>,
-    width: f32,
-    max_height: f32,
-    /// Grows upwards from the bottom edge instead of downwards.
-    from_bottom: bool,
-    at: (i32, i32),
-    opened: Instant,
-    closed: Instant,
-    height: f32,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Which {
+    Search,
+    Panel,
+    Settings,
+    Hub,
+    /// The hub with its timer page in front.
+    Timer,
+    Planner,
+    Loader,
+    Board,
+    Menu,
+    Tip,
+}
+impl Which {
+    const WINDOWS: [Which; 9] =
+        [Which::Search, Which::Panel, Which::Settings, Which::Hub, Which::Planner, Which::Loader, Which::Board, Which::Menu, Which::Tip];
+    pub fn icon(self) -> char {
+        match self {
+            Which::Panel => '\u{E9E9}',
+            Which::Settings => '\u{E713}',
+            Which::Hub => '\u{EC4F}',
+            Which::Timer => '\u{E916}',
+            Which::Planner => '\u{E787}',
+            Which::Loader => '\u{E896}',
+            Which::Board => '\u{EE56}',
+            _ => '\u{E721}',
+        }
+    }
 }
 
-impl Pop {
-    fn new(hwnd: HWND, width: f32, max_height: f32, from_bottom: bool) -> Pop {
-        let now = Instant::now();
-        Pop {
-            hwnd,
-            canvas: None,
-            width,
-            max_height,
-            from_bottom,
-            at: (0, 0),
-            opened: now,
-            closed: now - Duration::from_secs(9),
-            height: 0.0,
+/// Something a menu entry or a click in the bar does.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Act {
+    Front(isize),
+    Minimize(isize),
+    Close(Vec<isize>),
+    /// `app:<id>`, a file, or a program Windows knows by name.
+    Start(String),
+    Pin(Pin),
+    Unpin(String),
+    Open(Which),
+    Peek,
+    Notifications,
+    Quit,
+}
+
+/// What a window wants the program to do after an input.
+#[derive(PartialEq)]
+pub enum Do {
+    Nothing,
+    Paint,
+    Close,
+    Open(Which),
+    Settings(Box<Config>),
+    /// Shortcuts pause while a new one is being recorded.
+    Record(bool),
+    Rebuild,
+    /// The timer has changed.
+    Timer,
+    Menu(Vec<Item>, Place),
+    Act(Act),
+    /// Installer only: the choices, and whether to start with Windows.
+    Install(Box<Config>, bool),
+}
+
+pub trait View {
+    fn pop(&self) -> &Pop;
+    fn pop_mut(&mut self) -> &mut Pop;
+    fn height(&self) -> f32;
+    fn draw(&self, c: &Ctx, height: f32);
+    fn opened(&mut self, _: &Ctx) {}
+    fn closed(&mut self) {}
+    fn on_key(&mut self, _: &Ctx, vk: u32, _ctrl: bool, _shift: bool) -> Do {
+        if vk == VK_ESCAPE.0 as u32 { Do::Close } else { Do::Nothing }
+    }
+    fn on_char(&mut self, _: &Ctx, _: char) -> Do {
+        Do::Nothing
+    }
+    fn on_move(&mut self, c: &Ctx, x: f32, y: f32) -> Do;
+    fn on_click(&mut self, c: &Ctx, x: f32, y: f32) -> Do;
+    fn on_release(&mut self, _: &Ctx, _x: f32, _y: f32) -> Do {
+        Do::Nothing
+    }
+    fn on_wheel(&mut self, _: &Ctx, _x: f32, _y: f32, _up: bool) -> Do {
+        Do::Nothing
+    }
+    fn on_drop(&mut self, _: &Ctx, _: Vec<String>, _x: f32, _y: f32) -> Do {
+        Do::Nothing
+    }
+    fn on_state(&mut self, _: &Ctx, _: State) -> Do {
+        Do::Nothing
+    }
+    /// Work done in the background has finished.
+    fn on_news(&mut self, _: &Ctx) -> Do {
+        Do::Nothing
+    }
+    /// Once a second while the window is open.
+    fn on_tick(&mut self, _: &Ctx) -> Do {
+        Do::Nothing
+    }
+    /// A text field is active, so the caret blinks.
+    fn typing(&self) -> bool {
+        false
+    }
+    /// The next key press is a new shortcut.
+    fn recording(&self) -> bool {
+        false
+    }
+    /// Pressing here moves the window.
+    fn draggable(&self, _x: f32, _y: f32) -> bool {
+        false
+    }
+}
+
+struct Views {
+    search: Search,
+    panel: Panel,
+    settings: Settings,
+    hub: Hub,
+    planner: Planner,
+    loader: Loader,
+    board: Board,
+    menu: Menu,
+    tip: Tip,
+}
+impl Views {
+    fn get(&mut self, w: Which) -> &mut dyn View {
+        match w {
+            Which::Search => &mut self.search,
+            Which::Panel => &mut self.panel,
+            Which::Settings => &mut self.settings,
+            Which::Hub | Which::Timer => &mut self.hub,
+            Which::Planner => &mut self.planner,
+            Which::Loader => &mut self.loader,
+            Which::Board => &mut self.board,
+            Which::Menu => &mut self.menu,
+            Which::Tip => &mut self.tip,
         }
     }
-    pub fn is_open(&self) -> bool {
-        self.canvas.is_some()
+    fn find(&mut self, h: HWND) -> Option<Which> {
+        Which::WINDOWS.into_iter().find(|w| self.get(*w).pop().hwnd == h)
     }
-
-    fn open(&mut self, g: &Gfx, height: f32) {
-        // SAFETY: plain queries with valid out pointers.
-        let (area, scale) = unsafe {
-            let mut p = POINT::default();
-            let _ = GetCursorPos(&mut p);
-            let m = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
-            let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            let _ = GetMonitorInfoW(m, &mut i);
-            let (mut dx, mut dy) = (96, 96);
-            let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-            (i.rcWork, dx as f32 / 96.0)
-        };
-        let px = |v: f32| (v * scale).round() as i32;
-        let (w, h) = (px(self.width), px(self.max_height));
-        let (x, y) = if self.from_bottom {
-            (area.right - w - px(12.0), area.bottom - h - px(12.0))
-        } else {
-            let free = (area.bottom - area.top - h).max(0);
-            ((area.left + area.right - w) / 2, area.top + free * 2 / 5)
-        };
-        let glass = Glass::capture(x, y, w, h);
-        let m = px(MARGIN);
-        self.at = (x - m, y - m);
-        self.canvas = Canvas::new(g, w + 2 * m, h + 2 * m, scale, &glass).ok();
-        self.height = height;
-        self.opened = Instant::now();
-    }
-
-    fn close(&mut self) {
-        self.canvas = None; // frees the bitmaps while nothing is shown
-        self.closed = Instant::now();
-        // SAFETY: our own window.
-        unsafe {
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
-        }
-    }
-
-    fn top(&self) -> f32 {
-        if self.from_bottom { self.max_height - self.height } else { 0.0 }
-    }
-
-    /// Window pixels to layout units.
-    fn point(&self, l: LPARAM) -> (f32, f32) {
-        let k = self.canvas.as_ref().map_or(1.0, |c| c.scale);
-        let (x, y) = ((l.0 & 0xffff) as i16 as f32, (l.0 >> 16 & 0xffff) as i16 as f32);
-        (x / k - MARGIN, y / k - MARGIN - self.top())
-    }
-
-    fn present(&self) {
-        let Some(c) = &self.canvas else { return };
-        let k = (self.opened.elapsed().as_secs_f32() / 0.13).min(1.0);
-        let ease = 1.0 - (1.0 - k).powi(3);
-        let slide = (1.0 - ease) * 10.0 * c.scale * if self.from_bottom { 1.0 } else { -1.0 };
-        c.present(self.hwnd, self.at.0, self.at.1 + slide as i32, ease);
-    }
-
-    /// Moves the height towards `target`. Returns true while something still moves.
-    fn step(&mut self, target: f32) -> (bool, bool) {
-        let d = target - self.height;
-        self.height = if d.abs() < 1.0 { target } else { self.height + d * 0.42 };
-        (d != 0.0, d != 0.0 || self.opened.elapsed() < Duration::from_millis(150))
+    fn open(&mut self) -> Vec<Which> {
+        Which::WINDOWS.into_iter().filter(|w| self.get(*w).pop().is_open()).collect()
     }
 }
 
 struct App {
     main: HWND,
-    gfx: Gfx,
-    engine: Arc<Engine>,
-    system: System,
-    config: Config,
-    search: Search,
-    panel: Panel,
-    tracking: bool,
+    ctx: Ctx,
+    views: Views,
+    bar: Option<Bar>,
+    win_key: Option<WinKey>,
+    /// Strips at the top middle of each monitor that open the hub.
+    notch: Vec<HWND>,
+    tracking: Option<HWND>,
     last_mouse: LPARAM,
     high_surrogate: u16,
+    hub_left: Option<Instant>,
+    outcome: Option<(Config, bool)>,
 }
 
 thread_local! {
@@ -159,10 +243,6 @@ thread_local! {
 }
 
 impl App {
-    fn ctx(&self) -> Ctx<'_> {
-        Ctx { gfx: &self.gfx, engine: &self.engine, system: &self.system, config: &self.config }
-    }
-
     fn timer(&self, id: usize, ms: Option<u32>) {
         // SAFETY: timers of our own window.
         unsafe {
@@ -177,288 +257,740 @@ impl App {
         }
     }
 
-    fn paint_search(&self) {
-        let s = &self.search;
-        if let Some(c) = &s.pop.canvas {
-            c.begin(0.0);
-            s.draw(&self.ctx(), s.pop.height);
+    fn paint(&mut self, w: Which) {
+        let v = self.views.get(w);
+        let p = v.pop();
+        if let Some(c) = &p.canvas {
+            c.begin(p.top());
+            v.draw(&self.ctx, p.height);
             c.finish();
-            s.pop.present();
+            p.present();
         }
     }
-    fn paint_panel(&self) {
-        let p = &self.panel;
-        if let Some(c) = &p.pop.canvas {
-            c.begin(p.pop.top());
-            p.draw(&self.ctx(), p.pop.height);
-            c.finish();
-            p.pop.present();
+    fn paint_bar(&mut self) {
+        if let Some(b) = &mut self.bar {
+            b.paint(&self.ctx);
         }
     }
 
-    fn open_search(&mut self) {
-        self.close_panel();
-        self.search.reset();
-        let h = self.search.height();
-        self.search.pop.open(&self.gfx, h);
-        self.engine.set_visible(true);
-        self.paint_search();
-        show(self.search.pop.hwnd);
-        self.timer(TIMER_ANIMATE, Some(10));
-        self.timer(TIMER_BLINK, Some(530));
+    fn space(&self) -> Space {
+        self.bar.as_ref().map(|b| b.space()).unwrap_or_default()
     }
-    fn close_search(&mut self) {
-        if self.search.pop.is_open() {
-            self.search.pop.close();
-            self.search.reset();
-            self.engine.set_visible(false);
-            self.timer(TIMER_BLINK, None);
+
+    fn open(&mut self, w: Which) {
+        if w == Which::Timer || w == Which::Hub {
+            self.views.hub.page = if w == Which::Timer { Page::Timer } else { Page::Music };
         }
-    }
-    fn open_panel(&mut self) {
-        self.close_search();
-        self.panel.reset();
-        self.system.send(Cmd::Refresh);
-        self.system.brightness(None);
-        let s = self.system.state.lock().unwrap().clone();
-        let h = {
-            self.panel.state = s.clone();
-            self.panel.height()
-        };
-        self.panel.pop.open(&self.gfx, h);
-        self.panel.on_state(s);
-        self.paint_panel();
-        show(self.panel.pop.hwnd);
+        let w = if w == Which::Timer { Which::Hub } else { w };
+        // Popups replace each other; ordinary windows stay.
+        for o in self.views.open() {
+            if o != w && !self.views.get(o).pop().sticky {
+                self.close(o);
+            }
+        }
+        let space = self.space();
+        let v = self.views.get(w);
+        if !v.pop().is_open() {
+            let h = v.height();
+            v.pop_mut().open(&self.ctx.gfx, h, space);
+            v.opened(&self.ctx);
+            let h = v.height();
+            v.pop_mut().height = h;
+        }
+        let hwnd = v.pop().hwnd;
+        let quiet = w == Which::Tip || (w == Which::Hub && self.views.hub.hovering);
+        self.paint(w);
+        show(hwnd, !quiet);
+        self.ctx.caret_on.set(true);
         self.timer(TIMER_ANIMATE, Some(10));
-        self.timer(TIMER_PANEL, Some(1000));
+        self.schedule();
     }
-    fn close_panel(&mut self) {
-        if self.panel.pop.is_open() {
-            self.panel.reset();
-            self.panel.pop.close();
-            self.timer(TIMER_PANEL, None);
+
+    /// Starts and stops the timers that depend on what is open.
+    fn schedule(&mut self) {
+        let open = self.views.open();
+        let typing = open.iter().any(|w| self.views.get(*w).typing());
+        self.timer(TIMER_BLINK, typing.then_some(530));
+        let ticking =
+            open.iter().any(|w| !matches!(w, Which::Search | Which::Menu | Which::Tip | Which::Settings | Which::Board | Which::Planner));
+        self.timer(TIMER_SECOND, (ticking || self.ctx.timer.get().running()).then_some(1000));
+        let watch = self.bar.as_ref().is_some_and(|b| b.needs_watching()) || (self.views.hub.hovering && self.views.hub.pop.is_open());
+        self.timer(TIMER_WATCH, watch.then_some(120));
+    }
+
+    fn close(&mut self, w: Which) {
+        let v = self.views.get(w);
+        if v.pop().is_open() {
+            let recording = v.recording();
+            v.closed();
+            v.pop_mut().close();
+            if w == Which::Search {
+                self.ctx.engine.set_visible(false);
+            }
+            if recording {
+                self.register_keys();
+            }
+            if w == Which::Settings && self.views.settings.setup {
+                // SAFETY: ends the message loop of the installer.
+                unsafe { PostQuitMessage(0) };
+            }
+            self.schedule();
         }
     }
 
-    fn toggle_search(&mut self) {
-        if self.search.pop.is_open() { self.close_search() } else { self.open_search() }
-    }
-    fn toggle_panel(&mut self) {
-        // A click on the tray icon first takes the focus away, which already closed the panel.
-        if self.panel.pop.is_open() {
-            self.close_panel()
-        } else if self.panel.pop.closed.elapsed() > Duration::from_millis(300) {
-            self.open_panel()
+    fn toggle(&mut self, w: Which) {
+        let p = self.views.get(w).pop();
+        // A click on the bar first takes the focus away, which already closed the popup.
+        if p.is_open() && !p.sticky {
+            self.close(w)
+        } else if p.closed.elapsed() > Duration::from_millis(250) {
+            self.open(w)
         }
     }
 
     fn animate(&mut self) {
         let mut busy = false;
-        if self.search.pop.is_open() {
-            let (grew, more) = self.search.pop.step(self.search.height());
+        for w in self.views.open() {
+            let v = self.views.get(w);
+            let to = v.height();
+            let (grew, more) = v.pop_mut().step(to);
             if grew {
-                self.paint_search()
-            } else {
-                self.search.pop.present()
+                self.paint(w)
+            } else if more || !v.pop().sticky {
+                v.pop().present()
             }
             busy |= more;
         }
-        if self.panel.pop.is_open() {
-            let (grew, more) = self.panel.pop.step(self.panel.height());
-            if grew {
-                self.paint_panel()
-            } else {
-                self.panel.pop.present()
-            }
-            busy |= more;
-        }
+        busy |= self.bar.as_mut().is_some_and(|b| b.animate());
         if !busy {
             self.timer(TIMER_ANIMATE, None);
         }
     }
 
-    fn after_search(&mut self, d: Do) {
+    /// Runs `f` on a window and does what it asks for.
+    fn with(&mut self, w: Which, f: impl FnOnce(&mut dyn View, &Ctx) -> Do) {
+        let d = f(self.views.get(w), &self.ctx);
+        self.carry_out(w, d);
+    }
+
+    fn carry_out(&mut self, w: Which, d: Do) {
         match d {
             Do::Nothing => {}
             Do::Paint => {
+                self.ctx.caret_on.set(true);
                 self.timer(TIMER_ANIMATE, Some(10));
-                self.paint_search();
+                self.paint(w);
+                self.schedule();
             }
-            Do::Close => self.close_search(),
-            Do::OpenPanel => self.open_panel(),
+            Do::Close => self.close(w),
+            Do::Open(o) => self.open(o),
+            Do::Record(on) => {
+                self.release_keys();
+                if !on {
+                    self.register_keys();
+                }
+                self.paint(w);
+            }
+            Do::Rebuild => {
+                self.ctx.engine.request_rebuild();
+                self.close(w);
+            }
+            Do::Timer => {
+                self.schedule();
+                self.paint(w);
+                self.paint_bar();
+            }
+            Do::Settings(c) => {
+                self.apply(*c);
+                self.paint(w);
+            }
+            Do::Menu(items, at) => {
+                self.close(Which::Menu);
+                self.close(Which::Tip);
+                self.views.menu.fill(&self.ctx.gfx, items, at);
+                self.open(Which::Menu);
+            }
+            Do::Act(a) => {
+                if w == Which::Menu {
+                    self.close(w);
+                }
+                self.act(a);
+            }
+            Do::Install(c, autostart) => {
+                self.outcome = Some((*c, autostart));
+                self.close(w);
+            }
         }
     }
-    fn after_panel(&mut self, d: Do) {
-        match d {
-            Do::Paint => {
-                self.timer(TIMER_ANIMATE, Some(10));
-                self.paint_panel();
+
+    fn act(&mut self, a: Act) {
+        use sys::windows::{activate, close, minimize};
+        match a {
+            Act::Front(h) => activate(h),
+            Act::Minimize(h) => minimize(h),
+            Act::Close(list) => list.into_iter().for_each(close),
+            Act::Start(s) => {
+                let target =
+                    s.strip_prefix("app:").map_or_else(|| Target::File(sys::windows::current(&s)), |id| Target::App(id.to_owned()));
+                sys::shell::open(&target);
             }
-            Do::Close => self.close_panel(),
+            Act::Open(w) => self.open(w),
+            Act::Notifications => taskbar::press(&[VK_LWIN, VK_N]),
+            Act::Peek => {
+                if let Some(b) = &mut self.bar {
+                    b.peek();
+                    self.timer(TIMER_ANIMATE, Some(10));
+                    self.schedule();
+                }
+            }
+            // SAFETY: ends our message loop.
+            Act::Quit => unsafe { PostQuitMessage(0) },
+            Act::Pin(p) => {
+                self.ctx.config.pins.get_or_insert_default().push(p);
+                self.pins_changed();
+            }
+            Act::Unpin(key) => {
+                self.ctx.config.pins.get_or_insert_default().retain(|p| p.key != key);
+                self.pins_changed();
+            }
+        }
+    }
+
+    fn pins_changed(&mut self) {
+        self.views.settings.draft.pins = self.ctx.config.pins.clone();
+        let _ = config::save(&self.ctx.config);
+        self.refresh_bar();
+    }
+
+    fn refresh_bar(&mut self) {
+        if let Some(b) = &mut self.bar
+            && b.refresh(&self.ctx)
+        {
+            b.paint(&self.ctx);
+        }
+    }
+
+    // ---- settings ----
+
+    /// Registers the shortcuts and returns what they ended up as.
+    fn register_keys(&mut self) -> (Option<String>, Option<String>) {
+        self.release_keys();
+        let c = &self.ctx.config;
+        let s = register_hotkey(self.main, HOT_SEARCH, &c.search_hotkey, "ctrl+shift+space");
+        let p = register_hotkey(self.main, HOT_PANEL, &c.panel_hotkey, "ctrl+shift+f12");
+        let taken = if s.as_deref() != Some(&c.search_hotkey) { Some(0) } else { (p.as_deref() != Some(&c.panel_hotkey)).then_some(1) };
+        self.views.settings.set_taken(taken);
+        (s, p)
+    }
+    fn release_keys(&self) {
+        // SAFETY: shortcuts of our own window.
+        unsafe {
+            let _ = UnregisterHotKey(Some(self.main), HOT_SEARCH);
+            let _ = UnregisterHotKey(Some(self.main), HOT_PANEL);
+        }
+    }
+
+    fn apply_win_key(&mut self) {
+        self.win_key = None;
+        // SAFETY: a shortcut of our own window.
+        unsafe {
+            let _ = UnregisterHotKey(Some(self.main), HOT_WIN);
+            if !self.ctx.config.win_key {
+                return;
+            }
+            // Keys no keyboard has. Other programs use some of them for the same trick.
+            let mut keys = (VK_F13.0..=VK_F24.0).rev().map(VIRTUAL_KEY);
+            let free = keys.find(|k| RegisterHotKey(Some(self.main), HOT_WIN, MOD_WIN | MOD_NOREPEAT, k.0 as u32).is_ok());
+            self.win_key = free.and_then(WinKey::new);
+        }
+    }
+
+    fn apply_bar(&mut self) {
+        self.bar = None; // brings the Windows taskbar back
+        if self.ctx.config.bar {
+            if self.ctx.config.pins.is_none() {
+                self.ctx.config.pins = Some(sys::windows::windows_pins());
+                let _ = config::save(&self.ctx.config);
+            }
+            self.bar = Bar::new(&self.ctx, self.main).ok();
+        }
+        // SAFETY: asks Windows to tell the main window about other windows, or to stop.
+        unsafe {
+            if self.bar.is_some() {
+                let _ = RegisterShellHookWindow(self.main);
+                self.timer(TIMER_ANIMATE, Some(10));
+                self.timer(TIMER_GLASS, Some(700)); // other windows need a moment to make room
+                self.timer(TIMER_MINUTE, Some(ms_to_next_minute()));
+            } else {
+                let _ = DeregisterShellHookWindow(self.main);
+                self.timer(TIMER_MINUTE, None);
+            }
+        }
+        self.apply_notch();
+        self.schedule();
+    }
+
+    fn apply_notch(&mut self) {
+        // SAFETY: windows of this thread.
+        unsafe {
+            self.notch.drain(..).for_each(|h| {
+                let _ = DestroyWindow(h);
+            });
+            let c = &self.ctx.config;
+            if !c.notch || (c.bar && c.bar_top) {
+                return;
+            }
+            for (m, r) in bar::monitors() {
+                let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+                let Ok(h) = create_window("Zack Edge", ex) else { continue };
+                let w = (320.0 * pop::scale_of(windows::Win32::Graphics::Gdi::HMONITOR(m as *mut _))) as i32;
+                let _ = SetLayeredWindowAttributes(h, COLORREF(0), 1, LWA_ALPHA);
+                let x = (r.left + r.right - w) / 2;
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, r.top, w, 2, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                self.notch.push(h);
+            }
+        }
+    }
+
+    fn apply(&mut self, new: Config) {
+        let old = std::mem::replace(&mut self.ctx.config, new);
+        let new = self.ctx.config.clone();
+        set_lang(new.lang);
+        let _ = config::save(&new);
+        self.register_keys();
+        if old.win_key != new.win_key {
+            self.apply_win_key();
+        }
+        if (old.bar, old.bar_top, old.bar_mode) != (new.bar, new.bar_top, new.bar_mode) {
+            self.apply_bar();
+            self.views.settings.draft.pins = self.ctx.config.pins.clone();
+        } else {
+            self.apply_notch();
+            self.paint_bar();
+        }
+    }
+
+    // ---- once in a while ----
+
+    fn second(&mut self) {
+        for w in self.views.open() {
+            let d = self.views.get(w).on_tick(&self.ctx);
+            if d == Do::Paint {
+                self.paint(w);
+            }
+        }
+        let timer = self.ctx.timer.get();
+        if timer.over() {
+            self.ctx.timer.set(Countdown::default());
+            tray_icon(self.main, NIM_MODIFY, Some(t("Time is up")));
+            // SAFETY: plays the sound the user has chosen for alarms.
+            unsafe {
+                let _ = PlaySoundW(w!("Notification.Looping.Alarm"), None, SND_ALIAS | SND_ASYNC);
+            }
+            self.timer(TIMER_WINDOWS + 1, Some(6000)); // ends the sound
+            self.open(Which::Timer);
+        }
+        if timer.active {
+            self.paint_bar();
+        }
+        self.schedule();
+    }
+
+    fn watch(&mut self) {
+        let keep = self.views.open().iter().any(|w| !self.views.get(*w).pop().sticky && *w != Which::Tip);
+        if let Some(b) = &mut self.bar {
+            b.watch(&self.ctx, keep);
+            self.timer(TIMER_ANIMATE, Some(10));
+        }
+        if self.views.hub.hovering && self.views.hub.pop.is_open() {
+            let mut p = POINT::default();
+            let mut r = RECT::default();
+            // SAFETY: valid out pointers.
+            unsafe {
+                let _ = GetCursorPos(&mut p);
+                let _ = GetWindowRect(self.views.hub.pop.hwnd, &mut r);
+            }
+            let inside = p.x > r.left && p.x < r.right && p.y < r.bottom && p.y >= r.top;
+            if inside {
+                self.hub_left = None;
+            } else if self.hub_left.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(350) {
+                self.close(Which::Hub);
+            }
+        }
+        self.schedule();
+    }
+
+    /// Another program opened, closed or activated a window.
+    fn on_shell(&mut self, code: u32, hwnd: isize) {
+        const FLASH: u32 = HSHELL_REDRAW | HSHELL_HIGHBIT;
+        let Some(b) = &mut self.bar else { return };
+        match code {
+            FLASH => {
+                if b.flash(hwnd) {
+                    b.paint(&self.ctx);
+                }
+            }
+            HSHELL_WINDOWCREATED
+            | HSHELL_WINDOWDESTROYED
+            | HSHELL_WINDOWACTIVATED
+            | HSHELL_REDRAW
+            | HSHELL_WINDOWREPLACED
+            | HSHELL_MONITORCHANGED
+            | 0x8004
+            | 0x35
+            | 0x36 => {
+                if code == HSHELL_WINDOWCREATED {
+                    b.forget(hwnd);
+                }
+                // A burst of messages leads to one refresh.
+                self.timer(TIMER_WINDOWS, Some(40));
+            }
             _ => {}
         }
     }
 
-    /// Runs `f` on the search window together with the shared context.
-    fn with_search(&mut self, f: impl FnOnce(&mut Search, &Ctx) -> Do) {
-        let c = Ctx { gfx: &self.gfx, engine: &self.engine, system: &self.system, config: &self.config };
-        let d = f(&mut self.search, &c);
-        self.after_search(d);
-    }
-    fn with_panel(&mut self, f: impl FnOnce(&mut Panel, &Ctx) -> Do) {
-        let c = Ctx { gfx: &self.gfx, engine: &self.engine, system: &self.system, config: &self.config };
-        let d = f(&mut self.panel, &c);
-        self.after_panel(d);
-    }
+    // ---- messages ----
 
     fn message(&mut self, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
-        let on_search = hwnd == self.search.pop.hwnd;
+        if let Some(on) = self.views.find(hwnd) {
+            return self.view_message(on, hwnd, msg, w, l);
+        }
+        if self.notch.contains(&hwnd) {
+            if msg == WM_MOUSEMOVE && !self.views.hub.pop.is_open() && sys::windows::fullscreen_monitor().is_none() {
+                self.views.hub.hovering = true;
+                self.hub_left = None;
+                let page = if self.ctx.timer.get().active { Which::Timer } else { Which::Hub };
+                self.open(page);
+            }
+            return false;
+        }
+        if let Some(i) = self.bar.as_ref().and_then(|b| b.owns(hwnd)) {
+            return self.bar_message(i, hwnd, msg, w, l);
+        }
         match msg {
-            WM_HOTKEY if w.0 == 1 => self.toggle_search(),
-            WM_HOTKEY => self.toggle_panel(),
-            MSG_COMMAND if w.0 == 0 => self.open_search(),
-            MSG_COMMAND if w.0 == 1 => self.open_panel(),
-            MSG_TRAY if l.0 as u32 & 0xffff == WM_LBUTTONUP => self.toggle_panel(),
+            WM_HOTKEY if w.0 as i32 == HOT_PANEL => self.toggle(Which::Panel),
+            WM_HOTKEY => self.toggle(Which::Search),
+            MSG_COMMAND if w.0 == 0 => self.open(Which::Search),
+            MSG_COMMAND if w.0 == 1 => self.open(Which::Panel),
+            MSG_COMMAND if w.0 == 3 => self.open(Which::Settings),
+            MSG_TRAY if l.0 as u32 & 0xffff == WM_LBUTTONUP => self.toggle(Which::Panel),
             MSG_DEACTIVATED => {
                 // SAFETY: plain query.
-                if unsafe { GetForegroundWindow() }.0 as usize != w.0 {
-                    if w.0 == self.search.pop.hwnd.0 as usize { self.close_search() } else { self.close_panel() }
+                if unsafe { GetForegroundWindow() }.0 as usize != w.0
+                    && let Some(v) = self.views.find(HWND(w.0 as *mut _))
+                    && !self.views.get(v).pop().sticky
+                {
+                    self.close(v);
                 }
             }
             MSG_RESULTS => {
-                if let Some(r) = self.engine.take_results() {
-                    self.with_search(|s, c| {
-                        s.on_results(c, r);
-                        Do::Paint
-                    })
+                if let Some(r) = self.ctx.engine.take_results()
+                    && self.views.search.pop.is_open()
+                {
+                    self.views.search.on_results(&self.ctx, r);
+                    self.timer(TIMER_ANIMATE, Some(10));
+                    self.paint(Which::Search);
                 }
             }
-            MSG_IMAGES if self.search.pop.is_open() => self.with_search(|s, c| {
-                s.on_images(c);
-                Do::Paint
-            }),
-            MSG_STATUS if self.search.pop.is_open() => self.with_search(|s, c| {
-                s.refresh(c);
-                Do::Paint
-            }),
-            MSG_SYSTEM if self.panel.pop.is_open() => {
-                let s = self.system.state.lock().unwrap().clone();
-                self.panel.on_state(s);
-                self.after_panel(Do::Paint);
+            MSG_IMAGES if self.views.search.pop.is_open() => {
+                self.views.search.on_images(&self.ctx);
+                self.paint(Which::Search);
+            }
+            MSG_STATUS if self.views.search.pop.is_open() => {
+                self.views.search.refresh(&self.ctx);
+                self.paint(Which::Search);
+            }
+            MSG_SYSTEM => {
+                let s = self.ctx.system.state.lock().unwrap().clone();
+                for v in self.views.open() {
+                    if self.views.get(v).on_state(&self.ctx, s.clone()) == Do::Paint {
+                        self.timer(TIMER_ANIMATE, Some(10));
+                        self.paint(v);
+                    }
+                }
+                if let Some(b) = &mut self.bar {
+                    b.on_state(s);
+                    b.paint(&self.ctx);
+                }
+            }
+            MSG_NEWS => {
+                for v in self.views.open() {
+                    if self.views.get(v).on_news(&self.ctx) == Do::Paint {
+                        self.timer(TIMER_ANIMATE, Some(10));
+                        self.paint(v);
+                    }
+                }
+                if let Some(b) = &mut self.bar
+                    && b.on_news(&self.ctx)
+                {
+                    b.paint(&self.ctx);
+                }
             }
             WM_TIMER => match w.0 {
                 TIMER_ANIMATE => self.animate(),
                 TIMER_BLINK => {
-                    self.search.blink();
-                    self.paint_search();
+                    self.ctx.caret_on.set(!self.ctx.caret_on.get());
+                    for v in self.views.open() {
+                        if self.views.get(v).typing() {
+                            self.paint(v);
+                        }
+                    }
                 }
-                TIMER_PANEL => {
-                    self.system.send(Cmd::Refresh);
-                    self.paint_panel();
+                TIMER_SECOND => self.second(),
+                TIMER_WATCH => self.watch(),
+                TIMER_MINUTE => {
+                    self.timer(TIMER_MINUTE, Some(ms_to_next_minute()));
+                    self.ctx.system.send(sys::Cmd::Refresh); // ends in MSG_SYSTEM, which paints
                 }
-                _ => return false,
+                TIMER_GLASS => {
+                    self.timer(TIMER_GLASS, None);
+                    if let Some(b) = &mut self.bar {
+                        b.renew_glass(&self.ctx);
+                    }
+                }
+                TIMER_WINDOWS => {
+                    self.timer(TIMER_WINDOWS, None);
+                    self.refresh_bar();
+                    self.watch();
+                }
+                _ => {
+                    self.timer(w.0, None);
+                    // SAFETY: stops our own sound.
+                    unsafe {
+                        let _ = PlaySoundW(PCWSTR::null(), None, Default::default());
+                    }
+                }
             },
-            WM_CHAR if on_search => {
+            WM_DISPLAYCHANGE => {
+                for v in self.views.open() {
+                    if !self.views.get(v).pop().sticky {
+                        self.close(v);
+                    }
+                }
+                if let Some(b) = &mut self.bar {
+                    let _ = b.build(&self.ctx);
+                    self.timer(TIMER_ANIMATE, Some(10));
+                    self.timer(TIMER_GLASS, Some(900));
+                }
+                self.apply_notch();
+                return false;
+            }
+            WM_SETTINGCHANGE if w.0 as u32 == SPI_SETDESKWALLPAPER.0 => {
+                self.timer(TIMER_GLASS, Some(1200)); // wallpapers fade in
+                return false;
+            }
+            _ if msg == shell_hook() => self.on_shell(w.0 as u32, l.0),
+            _ if msg == taskbar_created() => {
+                tray_icon(self.main, NIM_ADD, None);
+                if let Some(b) = &mut self.bar {
+                    b.renew(&self.ctx);
+                    self.timer(TIMER_ANIMATE, Some(10));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn track(&mut self, hwnd: HWND) {
+        if self.tracking != Some(hwnd) {
+            let mut t =
+                TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            // SAFETY: valid structure.
+            if unsafe { TrackMouseEvent(&mut t) }.is_ok() {
+                self.tracking = Some(hwnd);
+            }
+        }
+    }
+
+    fn bar_message(&mut self, i: usize, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
+        let Some(b) = &mut self.bar else { return false };
+        let d = match msg {
+            WM_MOUSEMOVE if b.is_edge(hwnd) => {
+                b.reveal(&self.ctx, i);
+                self.timer(TIMER_ANIMATE, Some(10));
+                self.schedule();
+                return true;
+            }
+            WM_MOUSEMOVE | WM_MOUSELEAVE => {
+                let at = (msg == WM_MOUSEMOVE).then_some(l);
+                let (paint, tip) = b.on_move(&self.ctx, i, at);
+                if at.is_some() {
+                    self.track(hwnd)
+                } else {
+                    self.tracking = None
+                }
+                if paint {
+                    self.close(Which::Tip);
+                    if let Some((text, at)) = tip.filter(|_| !self.views.menu.pop.is_open()) {
+                        let space = self.space();
+                        let tip = &mut self.views.tip;
+                        tip.fill(&self.ctx.gfx, &text, at);
+                        let h = tip.pop.max_height;
+                        tip.pop.open(&self.ctx.gfx, h, space);
+                        let tip = tip.pop.hwnd;
+                        self.paint(Which::Tip);
+                        show(tip, false);
+                        self.timer(TIMER_ANIMATE, Some(10));
+                    }
+                    self.paint_bar();
+                }
+                return true;
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => b.on_click(&self.ctx, i, l),
+            WM_MBUTTONDOWN => b.on_middle(&self.ctx, i, l),
+            WM_RBUTTONUP => b.on_right(&self.ctx, i, l),
+            WM_MOUSEWHEEL => {
+                if b.on_wheel(&self.ctx, i, (w.0 >> 16) as i16 > 0) {
+                    self.paint_bar();
+                }
+                return true;
+            }
+            MSG_APPBAR => {
+                b.on_appbar(hwnd, w.0 as u32);
+                self.timer(TIMER_WINDOWS, Some(60));
+                return true;
+            }
+            _ => return false,
+        };
+        self.close(Which::Tip);
+        match d {
+            Do::Open(o) if o != Which::Menu => {
+                let sticky = self.views.get(o).pop().sticky;
+                self.views.hub.hovering = false;
+                if sticky { self.open(o) } else { self.toggle(o) }
+            }
+            // Which window belongs to the click does not matter here.
+            d => self.carry_out(Which::Tip, d),
+        }
+        true
+    }
+
+    fn view_message(&mut self, on: Which, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
+        if !self.views.get(on).pop().is_open() {
+            return false;
+        }
+        match msg {
+            WM_CHAR if self.views.get(on).recording() => {}
+            WM_CHAR => {
                 let unit = w.0 as u16;
                 let high = std::mem::take(&mut self.high_surrogate);
                 match char::decode_utf16([high, unit].into_iter().skip((high == 0) as usize)).next() {
-                    Some(Ok(ch)) => self.with_search(|s, c| s.on_char(c, ch)),
+                    Some(Ok(ch)) => self.with(on, |v, c| v.on_char(c, ch)),
                     _ => self.high_surrogate = unit,
                 }
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
-                if down(VK_MENU) && !down(VK_CONTROL) {
+                if down(VK_MENU) && !down(VK_CONTROL) && !self.views.get(on).recording() {
                     return false; // Alt+F4 and friends
                 }
-                if on_search {
-                    let altgr = down(VK_MENU);
-                    self.with_search(|s, c| s.on_key(c, w.0 as u32, down(VK_CONTROL) && !altgr, down(VK_SHIFT)));
-                } else if w.0 as u16 == VK_ESCAPE.0 {
-                    self.close_panel();
-                }
+                let ctrl = down(VK_CONTROL) && !down(VK_MENU); // both together is AltGr
+                self.with(on, |v, c| v.on_key(c, w.0 as u32, ctrl, down(VK_SHIFT)));
             }
             WM_MOUSEMOVE => {
-                if !self.tracking {
-                    let mut t = TRACKMOUSEEVENT {
-                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE,
-                        hwndTrack: hwnd,
-                        dwHoverTime: 0,
-                    };
-                    // SAFETY: valid structure.
-                    self.tracking = unsafe { TrackMouseEvent(&mut t) }.is_ok();
-                }
+                self.track(hwnd);
                 if l == self.last_mouse {
                     return true; // Windows repeats this when the content below the cursor changes
                 }
                 self.last_mouse = l;
-                if on_search {
-                    let (x, y) = self.search.pop.point(l);
-                    self.with_search(|s, c| s.on_move(c.gfx, x, y));
-                } else {
-                    let (x, y) = self.panel.pop.point(l);
-                    self.with_panel(|p, c| p.on_move(c, x, y));
-                }
+                let (x, y) = self.views.get(on).pop().point(l);
+                self.with(on, |v, c| v.on_move(c, x, y));
             }
             WM_MOUSELEAVE => {
-                self.tracking = false;
-                if on_search {
-                    self.with_search(|s, c| s.on_move(c.gfx, -99.0, -99.0));
-                } else {
-                    self.with_panel(|p, c| p.on_move(c, -99.0, -99.0));
-                }
-            }
-            WM_LBUTTONDOWN if on_search => {
-                let (x, y) = self.search.pop.point(l);
-                self.with_search(|s, c| s.on_click(c, x, y));
+                self.tracking = None;
+                self.with(on, |v, c| v.on_move(c, -99.0, -99.0));
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-                let (x, y) = self.panel.pop.point(l);
-                self.with_panel(|p, c| p.on_click(c, x, y));
-                if self.panel.dragging() {
+                let v = self.views.get(on);
+                let (x, y) = v.pop().point(l);
+                if v.draggable(x, y) {
+                    const MOVE: usize = 0xF012; // SC_MOVE with the mouse
+                    // SAFETY: Windows moves our own window until the button is released.
+                    unsafe {
+                        let _ = PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(MOVE), LPARAM(0));
+                    }
+                    return true;
+                }
+                self.with(on, |v, c| v.on_click(c, x, y));
+                if self.views.get(on).pop().is_open() {
                     // SAFETY: our own window; released on button up.
                     unsafe { SetCapture(hwnd) };
                 }
             }
-            WM_LBUTTONUP if self.panel.dragging() => {
-                self.panel.on_release();
+            WM_LBUTTONUP => {
                 // SAFETY: matches SetCapture above.
                 unsafe {
                     let _ = ReleaseCapture();
                 }
+                let (x, y) = self.views.get(on).pop().point(l);
+                self.with(on, |v, c| v.on_release(c, x, y));
             }
             WM_MOUSEWHEEL => {
                 let up = (w.0 >> 16) as i16 > 0;
-                if on_search {
-                    self.with_search(|s, c| s.on_wheel(c, up));
-                } else {
-                    let (x, y) = self.panel.pop.point(self.last_mouse);
-                    self.with_panel(|p, c| p.on_wheel(c, x, y, up));
-                }
+                let (x, y) = self.views.get(on).pop().point(self.last_mouse);
+                self.with(on, |v, c| v.on_wheel(c, x, y, up));
             }
-            WM_DISPLAYCHANGE | WM_DPICHANGED => {
-                self.close_search();
-                self.close_panel();
-                return false;
+            WM_DROPFILES => {
+                let d = HDROP(w.0 as *mut _);
+                let mut p = POINT::default();
+                // SAFETY: the handle comes with the message and is released here.
+                let files = unsafe {
+                    let _ = DragQueryPoint(d, &mut p);
+                    let f = sys::shell::dropped_files(d);
+                    DragFinish(d);
+                    f
+                };
+                let (x, y) = self.views.get(on).pop().point(LPARAM((p.y as isize) << 16 | (p.x as isize & 0xffff)));
+                self.with(on, |v, c| v.on_drop(c, files, x, y));
             }
+            WM_MOVE if self.views.get(on).pop().sticky && !unsafe { IsIconic(hwnd) }.as_bool() => {
+                let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
+                self.views.get(on).pop_mut().moved_to(x, y);
+            }
+            WM_EXITSIZEMOVE => {
+                self.views.get(on).pop_mut().renew_glass();
+                self.paint(on);
+            }
+            WM_CLOSE => self.close(on),
             _ => return false,
         }
         true
     }
 }
 
-fn show(hwnd: HWND) {
+fn show(hwnd: HWND, focus: bool) {
     // SAFETY: our own window.
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
-        let _ = SetFocus(Some(hwnd));
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = ShowWindow(hwnd, if focus { SW_SHOW } else { SW_SHOWNOACTIVATE });
+        if focus {
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(Some(hwnd));
+        }
     }
 }
 
+fn shell_hook() -> u32 {
+    static M: OnceLock<u32> = OnceLock::new();
+    // SAFETY: constant string.
+    *M.get_or_init(|| unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) })
+}
+fn taskbar_created() -> u32 {
+    static M: OnceLock<u32> = OnceLock::new();
+    // SAFETY: constant string.
+    *M.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+fn ms_to_next_minute() -> u32 {
+    // SAFETY: no arguments.
+    let n = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    60_050 - (n.wSecond as u32 * 1000 + n.wMilliseconds as u32).min(60_000)
+}
+
 extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
     // SAFETY: standard window procedure; every pointer comes from Windows.
     unsafe {
         match msg {
@@ -480,17 +1012,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 PostQuitMessage(0);
                 return LRESULT(0);
             }
-            WM_CLOSE => return LRESULT(0),
+            // Alt+Space must not open the window menu.
+            WM_SYSCOMMAND if w.0 as u32 & 0xFFF0 == SC_KEYMENU => return LRESULT(0),
+            WM_SYSCHAR => return LRESULT(0),
             _ => {}
-        }
-        if msg == *TASKBAR_CREATED.get_or_init(|| RegisterWindowMessageW(w!("TaskbarCreated"))) {
-            tray_icon(hwnd, NIM_ADD, None);
         }
         let done = APP.with(|a| match a.try_borrow_mut() {
             Ok(mut a) => a.as_mut().is_some_and(|a| a.message(hwnd, msg, w, l)),
             Err(_) => false,
         });
-        if done { LRESULT(0) } else { DefWindowProcW(hwnd, msg, w, l) }
+        if done || msg == WM_CLOSE { LRESULT(0) } else { DefWindowProcW(hwnd, msg, w, l) }
     }
 }
 
@@ -501,17 +1032,24 @@ fn copy_into(to: &mut [u16], s: &str) {
     to[to.len() - 1] = 0;
 }
 
-fn tray_icon(hwnd: HWND, action: NOTIFY_ICON_MESSAGE, balloon: Option<&str>) {
-    // SAFETY: the structure is fully initialised; the icon comes from our own resources.
+fn own_icon() -> HICON {
+    // SAFETY: the icon comes from our own resources.
     unsafe {
         let module = GetModuleHandleW(None).unwrap_or_default();
+        LoadIconW(Some(module.into()), PCWSTR(std::ptr::without_provenance(1))).unwrap_or_default()
+    }
+}
+
+fn tray_icon(hwnd: HWND, action: NOTIFY_ICON_MESSAGE, balloon: Option<&str>) {
+    // SAFETY: the structure is fully initialised.
+    unsafe {
         let mut d = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: hwnd,
             uID: 1,
             uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
             uCallbackMessage: MSG_TRAY,
-            hIcon: LoadIconW(Some(module.into()), PCWSTR(std::ptr::without_provenance(1))).unwrap_or_default(),
+            hIcon: own_icon(),
             ..Default::default()
         };
         copy_into(&mut d.szTip, "Zack");
@@ -525,24 +1063,13 @@ fn tray_icon(hwnd: HWND, action: NOTIFY_ICON_MESSAGE, balloon: Option<&str>) {
 }
 
 fn tray_menu(hwnd: HWND) {
-    let items = [
-        (1, t("Suchen", "Search")),
-        (2, t("Schnelleinstellungen", "Quick settings")),
-        (0, ""),
-        (3, t("Mit Windows starten", "Start with Windows")),
-        (4, t("Tasten und Optionen …", "Keys and options …")),
-        (5, t("Index neu aufbauen", "Rebuild index")),
-        (0, ""),
-        (6, t("Beenden", "Quit")),
-    ];
+    let items = [(1, t("Search")), (2, t("Quick settings")), (3, t("Hub")), (0, ""), (4, t("Settings")), (0, ""), (5, t("Quit Zack"))];
     // SAFETY: the menu is destroyed after use; no borrow of APP is held while it is open.
     let choice = unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         for (id, label) in items {
             let l = wide(label);
-            let checked = if id == 3 && sys::autostart() { MF_CHECKED } else { MF_UNCHECKED };
-            let kind = if id == 0 { MF_SEPARATOR } else { MF_STRING | checked };
-            let _ = AppendMenuW(m, kind, id, PCWSTR(l.as_ptr()));
+            let _ = AppendMenuW(m, if id == 0 { MF_SEPARATOR } else { MF_STRING }, id, PCWSTR(l.as_ptr()));
         }
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
@@ -551,21 +1078,21 @@ fn tray_menu(hwnd: HWND) {
         let _ = DestroyMenu(m);
         r.0
     };
-    match choice {
-        3 => sys::set_autostart(!sys::autostart()),
-        4 => sys::shell::open(&crate::engine::Target::File(config::file().to_string_lossy().into_owned())),
-        6 => unsafe { PostQuitMessage(0) },
-        _ => APP.with(|a| {
-            if let Some(a) = a.borrow_mut().as_mut() {
-                match choice {
-                    1 => a.open_search(),
-                    2 => a.open_panel(),
-                    5 => a.engine.request_rebuild(),
-                    _ => {}
-                }
-            }
-        }),
-    }
+    let which = match choice {
+        1 => Which::Search,
+        2 => Which::Panel,
+        3 => Which::Hub,
+        4 => Which::Settings,
+        // SAFETY: ends our message loop.
+        5 => return unsafe { PostQuitMessage(0) },
+        _ => return,
+    };
+    APP.with(|a| {
+        if let Some(a) = a.borrow_mut().as_mut() {
+            a.views.hub.hovering = false;
+            a.open(which);
+        }
+    });
 }
 
 /// Registers the first shortcut that is still free and returns it.
@@ -578,25 +1105,70 @@ fn register_hotkey(hwnd: HWND, id: i32, wanted: &str, fallback: &str) -> Option<
     })
 }
 
-/// "ctrl+alt+space" -> "Strg+Alt+Leertaste"
-fn key_name(k: &str) -> String {
-    let names = k.split('+').map(|p| match p.trim() {
-        "ctrl" => t("Strg", "Ctrl").to_owned(),
-        "shift" => t("Umschalt", "Shift").to_owned(),
-        "space" => t("Leertaste", "Space").to_owned(),
-        p => p[..1].to_uppercase() + &p[1..],
-    });
-    names.collect::<Vec<_>>().join("+")
+fn hotkey_is_free(k: &str) -> bool {
+    const TEST: i32 = 77;
+    let Some((mods, vk)) = config::hotkey(k) else { return false };
+    // SAFETY: registered for this thread and released at once.
+    unsafe {
+        let ok = RegisterHotKey(None, TEST, HOT_KEY_MODIFIERS(mods), vk).is_ok();
+        if ok {
+            let _ = UnregisterHotKey(None, TEST);
+        }
+        ok
+    }
 }
 
+/// "ctrl+alt+space" -> "Strg + Alt + Leertaste"
+fn key_name(k: &str) -> String {
+    let names = k.split('+').map(|p| match p.trim() {
+        "ctrl" => t("Ctrl").to_owned(),
+        "shift" => t("Shift").to_owned(),
+        "space" => t("Space").to_owned(),
+        "" => String::new(),
+        p => p[..1].to_uppercase() + &p[1..],
+    });
+    names.collect::<Vec<_>>().join(" + ")
+}
+
+fn create_window(title: &str, ex: WINDOW_EX_STYLE) -> Result<HWND> {
+    let title = wide(title);
+    // SAFETY: the class is registered before the first call.
+    unsafe {
+        let module: HINSTANCE = GetModuleHandleW(None)?.into();
+        CreateWindowExW(ex, POP_CLASS, PCWSTR(title.as_ptr()), WS_POPUP, 0, 0, 10, 10, None, None, Some(module), None)
+    }
+}
+
+fn make_views(main: HWND, config: &Config, setup: bool, window: &dyn Fn(&str, bool) -> Result<HWND>) -> Result<Views> {
+    let n = Notify::new(main);
+    let popup = |title: &str, w, h, place| Ok::<_, windows::core::Error>(Pop::new(window(title, false)?, w, h, place));
+    let normal = |title: &str, w, h| Ok::<_, windows::core::Error>(Pop::new(window(title, true)?, w, h, Place::Middle).sticky());
+    Ok(Views {
+        search: Search::new(popup("Zack Search", search::WIDTH, search::HEIGHT, Place::Middle)?),
+        panel: Panel::new(popup("Zack Panel", panel::WIDTH, panel::MAX_HEIGHT, Place::Corner)?),
+        settings: Settings::new(normal("Zack Settings", settings::WIDTH, settings::HEIGHT)?, config.clone(), setup),
+        hub: Hub::new(popup("Zack Hub", hub::WIDTH, hub::HEIGHT, Place::Top)?),
+        planner: Planner::new(normal("Zack Planner", planner::WIDTH, planner::HEIGHT)?, n),
+        loader: Loader::new(normal("Zack Downloader", loader::WIDTH, loader::HEIGHT)?, n),
+        board: Board::new(normal("Zack Board", board::WIDTH, board::HEIGHT)?, n),
+        menu: Menu::new(popup("Zack Menu", 200.0, 200.0, Place::Middle)?),
+        tip: Tip::new(popup("Zack Tip", 200.0, 32.0, Place::Middle)?),
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub enum Start {
     Quiet,
     Search,
     Panel,
+    Settings,
+    /// Only the settings window, as an installer.
+    Setup,
 }
 
-/// Runs until the user quits.
-pub fn run(start: Start) -> Result<()> {
+/// Runs until the user quits. The installer returns what was chosen, or `None` if it was closed.
+pub fn run(start: Start) -> Result<Option<(Config, bool)>> {
+    let setup = start == Start::Setup;
     // SAFETY: standard window creation and message loop.
     unsafe {
         sys::shell::init_com(); // the shell needs it to open files and folders
@@ -607,58 +1179,79 @@ pub fn run(start: Start) -> Result<()> {
                 lpfnWndProc: Some(wndproc),
                 hInstance: module,
                 hCursor: LoadCursorW(None, IDC_ARROW)?,
+                hIcon: own_icon(),
                 lpszClassName: name,
                 ..Default::default()
             });
         }
-        let main = CreateWindowExW(Default::default(), MAIN_CLASS, w!("Zack"), WS_POPUP, 0, 0, 0, 0, None, None, Some(module), None)?;
-        let pop = |title| {
-            let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-            CreateWindowExW(ex, POP_CLASS, title, WS_POPUP, 0, 0, 10, 10, None, None, Some(module), None)
-        };
-        let search = Search::new(Pop::new(pop(w!("Zack Search"))?, search::WIDTH, search::HEIGHT, false));
-        let panel = Panel::new(Pop::new(pop(w!("Zack Panel"))?, panel::WIDTH, panel::MAX_HEIGHT, true));
-        let config = config::load();
-        let (engine, keeper) = Engine::start(main, config::data_dir());
-        let system = System::start(Notify::new(main));
-
-        let s = register_hotkey(main, 1, &config.search_hotkey, "ctrl+shift+space");
-        let p = register_hotkey(main, 2, &config.panel_hotkey, "ctrl+shift+f12");
-        let first_run = !config::data_dir().join("welcomed").exists();
-        let moved = s.as_deref() != Some(&config.search_hotkey) || p.as_deref() != Some(&config.panel_hotkey);
-        let hello = (first_run || moved).then(|| match (&s, &p) {
-            (Some(s), Some(p)) => {
-                format!("{}: {}\n{}: {}", t("Suche", "Search"), key_name(s), t("Schnelleinstellungen", "Quick settings"), key_name(p))
-            }
-            (Some(s), None) => format!("{}: {}", t("Suche", "Search"), key_name(s)),
-            _ => t(
-                "Die Tasten sind schon belegt. Ändere sie im Menü am Symbol.",
-                "The shortcuts are taken. Change them from this icon's menu.",
-            )
-            .to_owned(),
-        });
-        tray_icon(main, NIM_ADD, hello.as_deref());
-        if first_run {
-            let _ = std::fs::create_dir_all(config::data_dir());
-            let _ = std::fs::write(config::data_dir().join("welcomed"), b"");
+        // The installer must not be mistaken for the running program.
+        let class = if setup { POP_CLASS } else { MAIN_CLASS };
+        let main = CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("Zack"), WS_POPUP, 0, 0, 0, 0, None, None, Some(module), None)?;
+        let saved = config::load();
+        let first_run = saved.is_none();
+        let config = saved.unwrap_or_default();
+        set_lang(config.lang);
+        if !setup {
+            taskbar::restore(); // in case the last run ended without a chance to do so
+            let _ = config::save(&config);
         }
-
+        let (engine, keeper) = if setup {
+            (Engine::idle(main), None)
+        } else {
+            let (e, k) = Engine::start(main, config::data_dir());
+            (e, Some(k))
+        };
+        let views = make_views(main, &config, setup, &|title, normal| {
+            let kind = if normal { WS_EX_APPWINDOW } else { WS_EX_TOOLWINDOW | WS_EX_TOPMOST };
+            create_window(title, WS_EX_LAYERED | kind)
+        })?;
+        for h in [views.planner.pop.hwnd, views.board.pop.hwnd] {
+            DragAcceptFiles(h, true);
+        }
         let mut app = App {
             main,
-            gfx: Gfx::new()?,
-            engine: engine.clone(),
-            system,
-            config,
-            search,
-            panel,
-            tracking: false,
+            ctx: Ctx {
+                gfx: Gfx::new()?,
+                engine: engine.clone(),
+                system: System::start(Notify::new(main)),
+                config,
+                timer: Cell::default(),
+                caret_on: Cell::new(true),
+            },
+            views,
+            bar: None,
+            win_key: None,
+            notch: vec![],
+            tracking: None,
             last_mouse: LPARAM(0),
             high_surrogate: 0,
+            hub_left: None,
+            outcome: None,
         };
+
+        if !setup {
+            let (s, p) = app.register_keys();
+            app.apply_win_key();
+            app.apply_bar();
+            let c = &app.ctx.config;
+            let moved = s.as_deref() != Some(&c.search_hotkey) || p.as_deref() != Some(&c.panel_hotkey);
+            let marker = config::data_dir().join("welcomed");
+            let hello = (moved || !marker.exists()).then(|| match (&s, &p) {
+                (Some(s), Some(p)) => format!("{}: {}\n{}: {}", t("Search"), key_name(s), t("Quick settings"), key_name(p)),
+                (Some(s), None) => format!("{}: {}", t("Search"), key_name(s)),
+                _ => t("The shortcuts are taken. Choose others in the settings.").to_owned(),
+            });
+            tray_icon(main, NIM_ADD, hello.as_deref());
+            let _ = std::fs::create_dir_all(config::data_dir());
+            let _ = std::fs::write(marker, b"");
+        }
         match start {
+            // Started without the installer for the first time: let the user choose.
+            Start::Search if first_run => app.open(Which::Settings),
             Start::Quiet => {}
-            Start::Search => app.open_search(),
-            Start::Panel => app.open_panel(),
+            Start::Search => app.open(Which::Search),
+            Start::Panel => app.open(Which::Panel),
+            Start::Settings | Start::Setup => app.open(Which::Settings),
         }
         APP.with(|a| *a.borrow_mut() = Some(app));
 
@@ -667,12 +1260,23 @@ pub fn run(start: Start) -> Result<()> {
             let _ = TranslateMessage(&m);
             DispatchMessageW(&m);
         }
-        tray_icon(main, NIM_DELETE, None);
+        if !setup {
+            tray_icon(main, NIM_DELETE, None);
+        }
         // Release windows and drawing objects now. Left to the end of the thread, they would be
         // torn down while Windows is already unloading the libraries behind them.
-        drop(APP.with(|a| a.borrow_mut().take()));
+        let mut app = APP.with(|a| a.borrow_mut().take());
+        let outcome = app.as_mut().and_then(|a| {
+            for v in a.views.open() {
+                a.close(v); // saves what is being typed
+            }
+            a.outcome.take()
+        });
+        drop(app);
         engine.quit();
-        let _ = keeper.join();
+        if let Some(k) = keeper {
+            let _ = k.join();
+        }
+        Ok(outcome)
     }
-    Ok(())
 }

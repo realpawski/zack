@@ -10,7 +10,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, HICON, ICONINFO, SW_SHOWNORMAL};
 use windows::core::{Interface, PCWSTR, PWSTR, w};
 
 pub fn init_com() {
@@ -47,6 +47,7 @@ pub fn open(t: &Target) {
     let file = match t {
         Target::App(id) => format!("shell:AppsFolder\\{id}"),
         Target::File(p) | Target::Web(p) => p.clone(),
+        Target::Tool(_) => return,
     };
     let folder = match t {
         Target::File(p) => p.rsplit_once('\\').map(|x| wide(x.0)),
@@ -146,15 +147,68 @@ pub fn installed_apps() -> Vec<(String, String)> {
 
 /// Preview or icon, 96 pixels at most.
 pub fn image(name: &str) -> Option<Image> {
+    image_of(name, 96)
+}
+
+/// Preview or icon, `max` pixels at most.
+pub fn image_of(name: &str, max: i32) -> Option<Image> {
     let n = wide(name);
     // SAFETY: the bitmap handle is ours and freed below.
     unsafe {
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(n.as_ptr()), None).ok()?;
-        let bmp = f.GetImage(SIZE { cx: 96, cy: 96 }, SIIGBF_RESIZETOFIT).ok()?;
+        let bmp = f.GetImage(SIZE { cx: max, cy: max }, SIIGBF_RESIZETOFIT).ok()?;
         let img = pixels(bmp);
         let _ = DeleteObject(bmp.into());
         img
     }
+}
+
+/// Pixels of an icon that belongs to someone else.
+pub fn icon_pixels(icon: HICON) -> Option<Image> {
+    let mut i = ICONINFO::default();
+    // SAFETY: GetIconInfo hands us two bitmaps that we must delete.
+    unsafe {
+        GetIconInfo(icon, &mut i).ok()?;
+        let img = if i.hbmColor.is_invalid() { None } else { pixels(i.hbmColor) };
+        let _ = DeleteObject(i.hbmColor.into());
+        let _ = DeleteObject(i.hbmMask.into());
+        img
+    }
+}
+
+/// Paths from a drag and drop or a copied selection of files.
+pub fn dropped_files(d: HDROP) -> Vec<String> {
+    // SAFETY: with no buffer the call returns the needed length.
+    unsafe {
+        let n = DragQueryFileW(d, u32::MAX, None);
+        (0..n)
+            .map(|i| {
+                let mut b = vec![0u16; DragQueryFileW(d, i, None) as usize + 1];
+                let len = DragQueryFileW(d, i, Some(&mut b)) as usize;
+                String::from_utf16_lossy(&b[..len])
+            })
+            .collect()
+    }
+}
+
+/// Files copied in Explorer.
+pub fn paste_files(hwnd: HWND) -> Vec<String> {
+    const CF_HDROP: u32 = 15;
+    // SAFETY: the handle belongs to the clipboard and is only read while it is open.
+    unsafe {
+        if OpenClipboard(Some(hwnd)).is_err() {
+            return vec![];
+        }
+        let v = GetClipboardData(CF_HDROP).map(|h| dropped_files(HDROP(h.0))).unwrap_or_default();
+        let _ = CloseClipboard();
+        v
+    }
+}
+
+pub fn downloads() -> std::path::PathBuf {
+    // SAFETY: the returned string is freed by `take`.
+    unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).map(|p| take(p).into()) }
+        .unwrap_or_else(|_| std::env::temp_dir())
 }
 
 unsafe fn pixels(bmp: HBITMAP) -> Option<Image> {
@@ -165,7 +219,7 @@ unsafe fn pixels(bmp: HBITMAP) -> Option<Image> {
             return None;
         }
         let (w, h) = (b.bmWidth, b.bmHeight.abs());
-        if w <= 0 || h <= 0 || w > 1024 || h > 1024 {
+        if w <= 0 || h <= 0 || w > 2048 || h > 2048 {
             return None;
         }
         let mut info = BITMAPINFO::default();

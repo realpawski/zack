@@ -1,7 +1,7 @@
 """Turns the raw output of `cargo run --example preview -- <folder>` into PNG files next to this script."""
 import glob, os, re, sys
 from PIL import Image
-here = os.path.dirname(os.path.abspath(__file__))
+here = sys.argv[2] if len(sys.argv) > 2 else os.path.dirname(os.path.abspath(__file__))
 W, H = 1700, 1240
 def sky(w, h):
     small = Image.new("RGB", (80, 60))
