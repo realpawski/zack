@@ -139,7 +139,7 @@ Lieber ohne Installation? `zack-portable.exe` läuft von überall. Braucht Windo
 - **Songtexte** sind anfangs aus. Solange sie an sind, gehen Titel, Künstler und Länge des laufenden Lieds an [lrclib.net](https://lrclib.net), eine freie Songtext-Datenbank.
 - **Der Zwischenablage-Verlauf** liegt nur im Arbeitsspeicher und ist weg, wenn du Zack beendest. Er lässt weg, was Passwortmanager als geheim markieren, und lässt sich abschalten.
 - **Die Windows-Taste** öffnet weiter das Startmenü, solange ein Programm mit Adminrechten vorne ist.
-- **Symbole anderer Programme** (neben der Windows-Uhr) bleiben in der Windows-Taskleiste. Der kleine Pfeil in Zacks Leiste zeigt sie kurz an.
+- **Symbole anderer Programme** (neben der Windows-Uhr) bleiben bei Windows. Der kleine Pfeil in Zacks Leiste öffnet sie direkt darüber.
 - **Der Downloader** braucht [yt-dlp](https://github.com/yt-dlp/yt-dlp), das nicht enthalten ist; ein Knopf installiert es mit winget. Lade nur, was du laden darfst.
 - Gesucht wird in Namen, nicht im Inhalt der Dateien. Netzwerk- und USB-Laufwerke fehlen im Index.
 - Die Fenster funktionieren noch nicht mit Screenreadern. Hilfe ist willkommen.

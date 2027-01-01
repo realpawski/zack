@@ -139,7 +139,7 @@ Sans installation ? `zack-portable.exe` fonctionne depuis n’importe quel dossi
 - **Les paroles** sont désactivées au départ. Tant qu’elles sont actives, le titre, l’artiste et la durée du morceau en cours sont envoyés à [lrclib.net](https://lrclib.net), une base de paroles libre.
 - **L’historique du presse-papiers** reste en mémoire et disparaît quand vous quittez Zack. Il laisse de côté ce que les gestionnaires de mots de passe marquent comme secret, et se désactive.
 - **La touche Windows** ouvre toujours le menu Démarrer tant qu’un programme lancé en administrateur est au premier plan.
-- **Les icônes des autres programmes** (près de l’horloge de Windows) restent dans la barre de Windows. La petite flèche de Zack l’affiche un instant.
+- **Les icônes des autres programmes** (près de l’horloge de Windows) restent dans Windows. La petite flèche de Zack les ouvre juste au-dessus.
 - **Le téléchargeur** a besoin de [yt-dlp](https://github.com/yt-dlp/yt-dlp), non inclus ; un bouton l’installe avec winget. Ne téléchargez que ce que vous avez le droit de télécharger.
 - La recherche porte sur les noms, pas sur le contenu. Les lecteurs réseau et USB ne sont pas indexés.
 - Les fenêtres ne fonctionnent pas encore avec les lecteurs d’écran. Toute aide est bienvenue.

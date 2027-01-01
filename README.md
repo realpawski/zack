@@ -163,7 +163,7 @@ Measure your own: `cargo run --release --example bench -- C:\some\empty\folder`
 - **Lyrics** are off at first. While they are on, title, artist and length of the song you play go to [lrclib.net](https://lrclib.net), a free lyrics database.
 - **The clipboard history** is kept in memory only and is gone when Zack quits. It leaves out what password managers mark as secret, and you can switch it off.
 - **The Windows key** still opens the start menu while a program that runs as administrator is in front.
-- **Icons of other programs** (next to the Windows clock) stay in the Windows taskbar. The small arrow in Zack's bar shows it for a moment.
+- **Icons of other programs** (next to the Windows clock) stay with Windows. The small arrow in Zack's bar opens them right above it.
 - **The downloader** needs [yt-dlp](https://github.com/yt-dlp/yt-dlp), which is not included; a button installs it with winget. Only download what you are allowed to.
 - Search covers names, not the text inside files. `C:\Windows\WinSxS` and the recycle bin are left out on purpose.
 - Drives other than NTFS (exFAT, FAT32) are rescanned at every start. Network and USB drives are not indexed.

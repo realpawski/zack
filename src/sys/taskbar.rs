@@ -18,6 +18,8 @@ use windows::core::{PCWSTR, w};
 
 /// While true the taskbar goes away again as soon as Windows shows it.
 static HIDDEN: AtomicBool = AtomicBool::new(false);
+/// True while the taskbar is out but see-through.
+static GHOST: AtomicBool = AtomicBool::new(false);
 
 fn marker() -> PathBuf {
     config::data_dir().join("taskbar")
@@ -67,6 +69,45 @@ unsafe extern "system" fn on_show(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32
         // SAFETY: as in `show_all`.
         unsafe {
             let _ = ShowWindowAsync(h, SW_HIDE);
+        }
+    }
+    if object == 0 {
+        super::tray::place(h);
+    }
+}
+
+/// Lets the main taskbar out without anyone seeing it.
+pub fn ghost() {
+    let Some(&h) = bars().first() else { return };
+    GHOST.store(true, Relaxed);
+    HIDDEN.store(false, Relaxed);
+    // SAFETY: plain calls for a window of Explorer; `solid` undoes them.
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        if style & WS_EX_LAYERED.0 as isize == 0 {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
+        }
+        let _ = ShowWindowAsync(h, SW_SHOWNA);
+    }
+}
+pub fn ghost_ends() {
+    if GHOST.swap(false, Relaxed) {
+        HIDDEN.store(true, Relaxed);
+        show_all(SW_HIDE);
+    }
+}
+/// Makes a see-through taskbar visible again. Also cleans up after a copy of Zack that was killed.
+fn solid() {
+    GHOST.store(false, Relaxed);
+    for h in bars() {
+        let (mut alpha, mut how) = (255, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+        // SAFETY: as in `ghost`; nobody but us makes it completely invisible.
+        unsafe {
+            if GetLayeredWindowAttributes(h, None, Some(&mut alpha), Some(&mut how)).is_ok() && how.contains(LWA_ALPHA) && alpha == 0 {
+                let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+                SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) & !(WS_EX_LAYERED.0 as isize));
+            }
         }
     }
 }
@@ -125,11 +166,12 @@ impl Away {
     /// Shows the Windows taskbar for a moment, with the focus on its icons.
     pub fn peek(&self) {
         HIDDEN.store(false, Relaxed);
+        solid();
         show_all(SW_SHOWNA);
         press(&[VK_LWIN, VK_B]);
     }
     pub fn peeking(&self) -> bool {
-        !HIDDEN.load(Relaxed)
+        !HIDDEN.load(Relaxed) && !GHOST.load(Relaxed)
     }
     pub fn hide_again(&self) {
         HIDDEN.store(true, Relaxed);
@@ -163,6 +205,7 @@ fn read_marker() -> Option<(u32, u32)> {
 /// Brings the Windows taskbar back exactly as it was. Does nothing when it was never hidden.
 pub fn restore() {
     let Some((_, old)) = read_marker() else { return };
+    solid();
     show_all(SW_SHOWNA);
     set_state(old);
     let _ = std::fs::remove_file(marker());

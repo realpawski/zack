@@ -151,6 +151,8 @@ pub enum Act {
     Unpin(String),
     Open(Which),
     Peek,
+    /// The icons of other programs, over or under this point.
+    Icons(Place),
     Notifications,
     Quit,
 }
@@ -519,6 +521,12 @@ impl App {
                 if let Some(b) = &mut self.bar {
                     b.peek();
                     self.timer(TIMER_ANIMATE, Some(10));
+                    self.schedule();
+                }
+            }
+            Act::Icons(at) => {
+                if let Some(b) = &mut self.bar {
+                    b.icons(at);
                     self.schedule();
                 }
             }

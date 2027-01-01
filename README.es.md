@@ -139,7 +139,7 @@ El programa aún no está firmado, así que Windows SmartScreen puede avisar: *M
 - **Las letras** vienen desactivadas. Mientras están activas, el título, el artista y la duración de la canción que suena se envían a [lrclib.net](https://lrclib.net), una base de datos libre de letras.
 - **El historial del portapapeles** solo está en memoria y desaparece al cerrar Zack. Omite lo que los gestores de contraseñas marcan como secreto y se puede desactivar.
 - **La tecla Windows** sigue abriendo el menú Inicio mientras haya delante un programa ejecutado como administrador.
-- **Los iconos de otros programas** (junto al reloj de Windows) se quedan en la barra de Windows. La flecha pequeña de Zack la muestra un momento.
+- **Los iconos de otros programas** (junto al reloj de Windows) siguen en Windows. La flecha pequeña de Zack los abre justo encima.
 - **Las descargas** necesitan [yt-dlp](https://github.com/yt-dlp/yt-dlp), que no está incluido; un botón lo instala con winget. Descarga solo lo que tengas permitido.
 - La búsqueda mira los nombres, no el contenido. Las unidades de red y USB no se indexan.
 - Las ventanas aún no funcionan con lectores de pantalla. Se agradece la ayuda.

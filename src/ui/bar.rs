@@ -10,6 +10,7 @@ use crate::config::{BarMode, Pin};
 use crate::engine::{Image, MSG_NEWS, Notify};
 use crate::sys::notes::{Calls, Note, Notes};
 use crate::sys::taskbar::Away;
+use crate::sys::tray::{Look, Tray};
 use crate::sys::windows::{Window, Windows, app_name, fullscreen_monitor, icon, launch_of};
 use crate::sys::{Cmd, State, shell};
 use crate::text::{short_date, t};
@@ -95,6 +96,8 @@ type Answers = Arc<Mutex<Vec<(String, Info)>>>;
 
 pub struct Bar {
     wins: Vec<Win>,
+    /// The icons of other programs are out. Ends before `away` does.
+    tray: Option<Tray>,
     away: Away,
     top: bool,
     mode: BarMode,
@@ -165,6 +168,7 @@ impl Bar {
         });
         let mut b = Bar {
             wins: vec![],
+            tray: None,
             away: Away::new(),
             top: c.config.bar_top,
             mode: c.config.bar_mode,
@@ -465,6 +469,19 @@ impl Bar {
             self.end_peek(c);
             return;
         }
+        let keep = match self.tray.as_mut().map(Tray::look) {
+            None => keep,
+            Some(Look::Coming | Look::Open) => true,
+            Some(Look::Gone) => {
+                self.tray = None;
+                true
+            }
+            Some(Look::Failed) => {
+                self.tray = None;
+                self.peek();
+                return;
+            }
+        };
         let full = fullscreen_monitor();
         let mut p = POINT::default();
         // SAFETY: valid out pointer.
@@ -515,10 +532,19 @@ impl Bar {
     }
     /// True while [`Bar::watch`] has to be called again and again.
     pub fn needs_watching(&self) -> bool {
-        self.away.peeking() || (self.mode == BarMode::Hide && self.wins.iter().any(|w| w.want))
+        self.tray.is_some() || self.away.peeking() || (self.mode == BarMode::Hide && self.wins.iter().any(|w| w.want))
     }
 
-    /// Lets the Windows taskbar out, for the icons of other programs.
+    /// Opens or closes the icons of other programs over the arrow.
+    pub fn icons(&mut self, at: Place) {
+        let Place::Point(x, y, up) = at else { return };
+        match &self.tray {
+            Some(t) => t.close(),
+            None => self.tray = Some(Tray::open(x, y, up)),
+        }
+    }
+
+    /// Lets the Windows taskbar out for a moment.
     pub fn peek(&mut self) {
         self.peeked = Some(Instant::now());
         (0..self.wins.len()).for_each(|i| self.conceal(i));
@@ -540,6 +566,7 @@ impl Bar {
 
     /// Explorer was restarted.
     pub fn renew(&mut self, c: &Ctx) {
+        self.tray = None;
         self.away.renew();
         let _ = self.build(c);
     }
@@ -640,6 +667,7 @@ impl Bar {
                 Hot::Hub => t("Hub").to_owned(),
                 Hot::App(n) if self.groups[n].windows.is_empty() => self.groups[n].name.clone(),
                 Hot::App(_) => return None, // its windows are shown instead
+                Hot::Icons if self.tray.is_some() => return None,
                 Hot::Icons => t("Icons of other programs").to_owned(),
                 Hot::Status => t("Quick settings").to_owned(),
                 Hot::Clock => t("Week planner").to_owned(),
@@ -653,7 +681,7 @@ impl Bar {
     }
 
     pub fn on_click(&mut self, c: &Ctx, i: usize, l: LPARAM) -> Do {
-        let Some((hot, _)) = self.hit(c, i, l) else { return Do::Nothing };
+        let Some((hot, r)) = self.hit(c, i, l) else { return Do::Nothing };
         match hot {
             Hot::Zack => Do::Open(Which::Search),
             Hot::Hub => Do::Open(Which::Hub),
@@ -670,7 +698,7 @@ impl Bar {
                 self.calls.seen(|n| !groups.iter().any(|g| g.sent(n)));
                 Do::Act(Act::Notifications)
             }
-            Hot::Icons => Do::Act(Act::Peek),
+            Hot::Icons => Do::Act(Act::Icons(self.anchor(i, r))),
             Hot::App(n) => {
                 let g = &self.groups[n];
                 let at = g.windows.iter().position(|w| w.hwnd == self.front);
@@ -928,6 +956,7 @@ impl Bar {
         calls.update(apps.iter().flat_map(|a| (0..a.2).map(move |i| note(a, i))).collect(), Instant::now());
         let b = std::mem::ManuallyDrop::new(Bar {
             wins: vec![],
+            tray: None,
             away: Away::nothing(),
             top: false,
             mode: BarMode::Reserve,

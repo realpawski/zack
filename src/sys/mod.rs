@@ -8,6 +8,7 @@ pub mod notes;
 pub mod registry;
 pub mod shell;
 pub mod taskbar;
+pub mod tray;
 pub mod windows;
 pub mod winkey;
 
