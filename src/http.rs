@@ -20,12 +20,24 @@ impl Drop for Handle {
 }
 
 pub struct Response {
+    pub status: u32,
     /// Where a redirect leads.
     pub location: String,
     pub body: Vec<u8>,
 }
 
+/// Anything but an answer that helps is an error.
 pub fn get(url: &str, follow: bool, limit: usize, progress: &mut dyn FnMut(f32)) -> Result<Response> {
+    let r = ask(url, None, follow, limit, progress)?;
+    if (200..400).contains(&r.status) { Ok(r) } else { Err(Error::other(format!("HTTP {}", r.status))) }
+}
+
+/// Sends the fields of a form. The server may explain in its answer why it refuses.
+pub fn post(url: &str, form: &str) -> Result<Response> {
+    ask(url, Some(form), false, 1 << 20, &mut |_| ())
+}
+
+fn ask(url: &str, form: Option<&str>, follow: bool, limit: usize, progress: &mut dyn FnMut(f32)) -> Result<Response> {
     let bad = || Error::new(ErrorKind::InvalidInput, "address");
     let (scheme, rest) = url.split_once("://").ok_or_else(bad)?;
     let (host, path) = rest.split_once('/').ok_or_else(bad)?;
@@ -44,7 +56,7 @@ pub fn get(url: &str, follow: bool, limit: usize, progress: &mut dyn FnMut(f32))
         let flags = if secure { WINHTTP_FLAG_SECURE } else { Default::default() };
         let r = Handle::new(WinHttpOpenRequest(
             c.0,
-            w!("GET"),
+            if form.is_some() { w!("POST") } else { w!("GET") },
             PCWSTR(path.as_ptr()),
             PCWSTR::null(),
             PCWSTR::null(),
@@ -55,7 +67,13 @@ pub fn get(url: &str, follow: bool, limit: usize, progress: &mut dyn FnMut(f32))
             let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_le_bytes();
             WinHttpSetOption(Some(r.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&never))?;
         }
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        match form {
+            None => WinHttpSendRequest(r.0, None, None, 0, 0, 0)?,
+            Some(f) => {
+                let kind: Vec<u16> = "Content-Type: application/x-www-form-urlencoded".encode_utf16().collect();
+                WinHttpSendRequest(r.0, Some(&kind), Some(f.as_ptr() as *const _), f.len() as u32, f.len() as u32, 0)?;
+            }
+        }
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let number = |what: u32| {
             let (mut v, mut n) = (0u32, 4u32);
@@ -70,9 +88,6 @@ pub fn get(url: &str, follow: bool, limit: usize, progress: &mut dyn FnMut(f32))
             ok.is_ok().then_some(v)
         };
         let status = number(WINHTTP_QUERY_STATUS_CODE).unwrap_or(0);
-        if !(200..400).contains(&status) {
-            return Err(Error::other(format!("HTTP {status}")));
-        }
         let mut b = [0u16; 1024];
         let mut n = size_of_val(&b) as u32;
         let ok =
@@ -97,6 +112,6 @@ pub fn get(url: &str, follow: bool, limit: usize, progress: &mut dyn FnMut(f32))
         if total.is_some_and(|t| t as usize != body.len()) {
             return Err(ErrorKind::UnexpectedEof.into());
         }
-        Ok(Response { location, body })
+        Ok(Response { status, location, body })
     }
 }

@@ -1,6 +1,7 @@
 //! Renders the windows with invented content, for the README and for checking the design.
 
 use super::*;
+use crate::discord::{Call, Person, Stage};
 use crate::engine::{Image, Results, Row};
 use crate::index::Kind;
 use crate::sys::Media;
@@ -99,12 +100,13 @@ pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<
     let none = HWND::default();
     let config = Config { win_key: true, bar: true, notch: true, lyrics: true, ..Default::default() };
     let mut views = make_views(none, &config, false, &|_, _| Ok(none))?;
-    let ctx = Ctx {
+    let mut ctx = Ctx {
         gfx,
         engine: Engine::idle(none),
         system: System::start(Notify::new(none)),
         config: config.clone(),
         clipboard: Some(Clipboard::demo(clips())),
+        discord: None,
         timer: Cell::default(),
         caret_on: Cell::new(true),
     };
@@ -298,6 +300,58 @@ pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<
         f.on_move(&ctx.gfx, &mut s, r.x + 9.0, r.y + 20.0);
         f.draw(&ctx.gfx, &s);
         out.push(shot("recorder-setup-full", f.pop.canvas.as_ref().unwrap()));
+    }
+
+    views.banner.demo(
+        &ctx.gfx,
+        &[
+            ("Claude is finished", "The lamp page is ready. Have a look before it goes online.", art(2)),
+            ("Mia (#garden)", "@you are we still on for tonight? I can bring the projector and something to eat", art(8)),
+        ],
+    );
+    let mut take = |ctx: &Ctx, name, v: &mut dyn View| {
+        let c = v.pop().canvas.as_ref().unwrap();
+        c.begin(0.0);
+        v.draw(ctx, v.height());
+        c.finish();
+        out.push(shot(name, c));
+    };
+    take(&ctx, "banner", &mut views.banner);
+
+    ctx.config.discord = true;
+    views.hub.turn_to(&ctx, Page::Discord);
+    take(&ctx, "discord-steps", &mut views.hub);
+    let person = |(i, (name, mute, speaking)): (usize, (&str, bool, bool))| Person {
+        id: i.to_string(),
+        name: name.into(),
+        face: name.into(),
+        mute,
+        deaf: i == 5,
+        speaking,
+    };
+    let names = [("You", false, false), ("Mia", false, true), ("Jonas", true, false), ("Aiko", false, false), ("Sam", false, true)];
+    let more = [("Noor", true, false), ("Leo from next door", false, false)];
+    views.hub.demo(&[], &[], &[], &[("Mia", art(8)), ("Jonas", art(2)), ("Aiko", art(5)), ("Sam", art(12))]);
+    let call = |stage, n: usize| Call {
+        stage,
+        channel: if n > 0 { "1".into() } else { String::new() },
+        name: if n > 0 { "Garden talk".into() } else { String::new() },
+        people: names.into_iter().chain(more).take(n).enumerate().map(person).collect(),
+        me: "0".into(),
+        mute: n > 5,
+        deaf: n > 5,
+    };
+    for (name, c) in [
+        ("discord", call(Stage::Ready, 5)),
+        ("discord-full", call(Stage::Ready, 7)),
+        ("discord-alone", call(Stage::Ready, 0)),
+        ("discord-ask", call(Stage::Ask, 0)),
+        ("discord-trouble", call(Stage::Trouble("Invalid Client ID".into()), 0)),
+        ("discord-off", call(Stage::Absent, 0)),
+    ] {
+        ctx.discord = Discord::demo(c);
+        views.hub.refresh(&ctx);
+        take(&ctx, name, &mut views.hub);
     }
 
     let c = canvas(&ctx.gfx, 1440.0, bar::STRIP + 6.0, 0.0)?;

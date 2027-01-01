@@ -7,7 +7,7 @@ import glob, os, re, sys
 from PIL import Image, ImageDraw
 
 HERE = sys.argv[2] if len(sys.argv) > 2 else os.path.dirname(os.path.abspath(__file__))
-HUB = ["music", "mixer", "timer", "list", "clipboard", "shelf"]
+HUB = ["music", "mixer", "timer", "list", "clipboard", "shelf", "discord"]
 
 
 def sky(w, h):
@@ -39,6 +39,8 @@ for f in glob.glob(os.path.join(sys.argv[1], "*.bgra")):
 for name, im in windows.items():
     if name in HUB:
         out = stage(im, 1320, 660, y=0)  # hangs from the upper edge
+    elif name == "banner":
+        out = stage(im, 1320, 660, y=90)
     elif name == "bar":
         high = 640
         out = stage(im, im.width + 80, high, y=high - im.height - 24)
@@ -54,8 +56,10 @@ for name, im in windows.items():
     elif name in ("downloader", "board"):
         w = max(im.width + 90, 2070)
         out = stage(im, w, w * 2 // 3)  # next to each other, so the same shape
-    elif name in ("panel", "settings"):
-        out = stage(im, 1400, 1160, y=max(60, (1160 - im.height) // 2))  # the settings go on below
+    elif name == "panel":
+        out = stage(im, 1400, 1160)
+    elif name == "settings":
+        out = stage(im, 1400, 1160, x=150, y=60)  # the settings go on to the right
     else:
         continue
     out.save(os.path.join(HERE, name + ".webp"), quality=90, method=6)

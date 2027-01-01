@@ -157,7 +157,7 @@ pub fn uninstall(silent: bool) -> io::Result<()> {
     let data = config::data_dir();
     for e in std::fs::read_dir(&data).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        if n.starts_with("index-") || matches!(n.as_str(), "welcomed" | "incomplete" | "next-update-check") {
+        if n.starts_with("index-") || matches!(n.as_str(), "welcomed" | "incomplete" | "skipped-update") {
             let _ = std::fs::remove_file(e.path());
         }
     }

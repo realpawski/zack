@@ -23,6 +23,7 @@ enum Stage {
 enum Hot {
     Update,
     Later,
+    Close,
     Page,
 }
 
@@ -48,11 +49,17 @@ impl News {
         self.installed = true;
     }
 
+    /// A newer version is being downloaded right now.
+    pub fn busy(&self) -> bool {
+        matches!(*self.stage.lock().unwrap(), Stage::Loading(_))
+    }
+
     fn spots(&self, g: &Gfx) -> Vec<(Hot, Rect)> {
         let y = HEIGHT - 56.0;
         let page = g.measure(t("What’s new"), 13.5, 500) + 20.0;
         let mut v = vec![(Hot::Page, rect(WIDTH - PAD - page + 10.0, y, page, 36.0))];
-        if matches!(*self.stage.lock().unwrap(), Stage::Loading(_)) {
+        v.push((Hot::Close, rect(WIDTH - 44.0, 12.0, 32.0, 32.0)));
+        if self.busy() {
             return v;
         }
         let w = g.measure(self.main_label(), 14.0, 600) + 36.0;
@@ -105,7 +112,13 @@ impl View for News {
     }
     fn closed(&mut self) {
         self.hot = None;
-        update::ask_again_in(3);
+        if self.busy() {
+            return; // goes on without the window
+        }
+        *self.stage.lock().unwrap() = Stage::Offer;
+        if let Some(v) = self.found.lock().unwrap().take() {
+            update::skip(v);
+        }
     }
     fn on_news(&mut self, _: &Ctx) -> Do {
         Do::Paint
@@ -122,7 +135,7 @@ impl View for News {
                 self.start(v);
                 return Do::Paint;
             }
-            Hot::Later => {}
+            Hot::Later | Hot::Close => {}
             Hot::Page => {
                 shell::open(&Target::Web(v.page()));
                 return Do::Nothing;
@@ -146,7 +159,7 @@ impl View for News {
         let stage = self.stage.lock().unwrap().clone();
         let left = PAD + 58.0;
         let line = |y: f32, h: f32, s: &str, size: f32, weight: i32, a: f32| {
-            c.text(g, s, rect(left, y, WIDTH - left - PAD, h), size, weight, white(a), Align::Left);
+            c.text(g, s, rect(left, y, WIDTH - left - PAD - 24.0, h), size, weight, white(a), Align::Left);
         };
         let (title, about) = match &stage {
             Stage::Offer => (format!("Zack {v} {}", t("is here")), format!("{} {}", t("You have"), Version::own())),
@@ -171,6 +184,12 @@ impl View for News {
                 Hot::Later => {
                     c.fill(r, 18.0, white(if hover { 0.2 } else { 0.11 }));
                     c.text(g, t("Later"), r, 14.0, 600, white(0.92), Align::Center);
+                }
+                Hot::Close => {
+                    if hover {
+                        c.fill(r, 16.0, white(0.14));
+                    }
+                    c.icon(g, '\u{E8BB}', r, 10.0, white(if hover { 0.95 } else { 0.6 }));
                 }
                 Hot::Page => c.text(g, t("What’s new"), r, 13.5, 500, white(if hover { 0.95 } else { 0.6 }), Align::Center),
             }

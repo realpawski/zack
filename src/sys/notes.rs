@@ -1,17 +1,18 @@
-//! Tells which programs have sent a notification. Only the sender is read, never what it says.
+//! Tells which programs have sent a notification. What it says is read for the banner alone, and
+//! only if the user wants one.
 //!
 //! Windows has an event for this, but only for programs from its store. So a thread waits until
 //! Windows writes down in the registry that a program has sent something. Nothing runs until then.
 
+use super::event::Event;
 use super::shell::init_com;
-use crate::engine::{MSG_NEWS, Notify};
+use crate::engine::{MSG_HEARD, MSG_NEWS, Notify};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
-use windows::UI::Notifications::NotificationKinds;
-use windows::Win32::Foundation::*;
+use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds};
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::Threading::*;
+use windows::Win32::System::Threading::INFINITE;
 use windows::core::{Result, w};
 
 #[derive(Clone, PartialEq, Debug)]
@@ -30,68 +31,105 @@ impl Note {
     }
 }
 
-/// An event that both sides may use; closed when the last one lets go.
-struct Event(HANDLE);
-// SAFETY: event handles may be used from any thread.
-unsafe impl Send for Event {}
-unsafe impl Sync for Event {}
-impl Event {
-    /// With `stays` it keeps its state, otherwise it ends one wait.
-    fn new(stays: bool) -> Option<Event> {
-        // SAFETY: an unnamed event of our own.
-        unsafe { CreateEventW(None, stays, false, None) }.ok().map(Event)
-    }
-    fn set(&self) {
-        // SAFETY: the handle is open as long as `self`.
-        unsafe {
-            let _ = SetEvent(self.0);
-        }
+/// A notification together with what it says.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Said {
+    pub note: Note,
+    pub title: String,
+    pub text: String,
+}
+
+/// Ends the thread when it is dropped.
+struct Watcher {
+    stop: Arc<Event>,
+    again: Arc<Event>,
+}
+
+impl Watcher {
+    fn start(mut tell: impl FnMut(&UserNotificationListener, Vec<Note>) + Send + 'static) -> Option<Watcher> {
+        let (stop, again) = (Arc::new(Event::new(true)?), Arc::new(Event::new(false)?));
+        let (end, look) = (stop.clone(), again.clone());
+        std::thread::spawn(move || {
+            init_com();
+            watch(&end, &look, &mut tell)
+        });
+        Some(Watcher { stop, again })
     }
 }
-impl Drop for Event {
+impl Drop for Watcher {
     fn drop(&mut self) {
-        // SAFETY: our own handle.
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
+        self.stop.set();
     }
 }
 
+/// Who has sent something, for the marks in the bar.
 pub struct Notes {
     found: Arc<Mutex<Option<Vec<Note>>>>,
-    /// Ends the thread, and makes it look again.
-    stop: Arc<Event>,
-    again: Arc<Event>,
+    watcher: Watcher,
 }
 
 impl Notes {
     /// Sends `MSG_NEWS` whenever [`Notes::take`] has something new.
     pub fn start(notify: Notify) -> Option<Notes> {
-        let (stop, again) = (Arc::new(Event::new(true)?), Arc::new(Event::new(false)?));
         let found = Arc::new(Mutex::new(None));
-        let (out, end, look) = (found.clone(), stop.clone(), again.clone());
-        std::thread::spawn(move || {
-            init_com();
-            watch(&end, &look, |list| {
-                *out.lock().unwrap() = Some(list);
-                notify.send(MSG_NEWS);
-            })
-        });
-        Some(Notes { found, stop, again })
+        let out = found.clone();
+        let watcher = Watcher::start(move |_, list| {
+            *out.lock().unwrap() = Some(list);
+            notify.send(MSG_NEWS);
+        })?;
+        Some(Notes { found, watcher })
     }
     /// Looks whether notifications are gone, which Windows does not tell.
     pub fn look_again(&self) {
-        self.again.set();
+        self.watcher.again.set();
     }
     /// Everything in the notification centre, if it changed since the last call.
     pub fn take(&self) -> Option<Vec<Note>> {
         self.found.lock().unwrap().take()
     }
 }
-impl Drop for Notes {
-    fn drop(&mut self) {
-        self.stop.set();
+
+/// What new notifications say, for the banner. Those that were there before are never read.
+pub struct Heard {
+    found: Arc<Mutex<Vec<Said>>>,
+    _watcher: Watcher,
+}
+
+impl Heard {
+    /// Sends `MSG_HEARD` whenever [`Heard::take`] has something.
+    pub fn start(notify: Notify) -> Option<Heard> {
+        let found = Arc::new(Mutex::new(vec![]));
+        let out = found.clone();
+        let mut known: Option<Vec<u32>> = None;
+        let watcher = Watcher::start(move |l, list| {
+            let before = known.replace(list.iter().map(|n| n.id).collect());
+            let Some(before) = before else { return };
+            let new: Vec<Said> = list.into_iter().filter(|n| !before.contains(&n.id)).filter_map(|n| read(l, n)).collect();
+            if !new.is_empty() {
+                out.lock().unwrap().extend(new);
+                notify.send(MSG_HEARD);
+            }
+        })?;
+        Some(Heard { found, _watcher: watcher })
     }
+    pub fn take(&self) -> Vec<Said> {
+        std::mem::take(&mut *self.found.lock().unwrap())
+    }
+}
+
+/// `None` when there is nothing to read.
+fn read(l: &UserNotificationListener, note: Note) -> Option<Said> {
+    let kind = KnownNotificationBindings::ToastGeneric().ok()?;
+    let parts = l.GetNotification(note.id).ok()?.Notification().ok()?.Visual().ok()?.GetBinding(&kind).ok()?.GetTextElements().ok()?;
+    let mut lines = (&parts).into_iter().filter_map(|p| p.Text().ok()).map(|s| tidy(&s.to_string_lossy())).filter(|s| !s.is_empty());
+    let title = lines.next()?;
+    Some(Said { note, title, text: lines.collect::<Vec<_>>().join(" ") })
+}
+
+/// On one line and no longer than anyone reads in passing.
+fn tidy(s: &str) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    s.chars().filter(|c| !c.is_control()).take(300).collect()
 }
 
 fn list(l: &UserNotificationListener) -> Result<Vec<Note>> {
@@ -104,7 +142,7 @@ fn list(l: &UserNotificationListener) -> Result<Vec<Note>> {
     Ok((&all).into_iter().filter_map(|n| note(n).ok()).collect())
 }
 
-fn watch(stop: &Event, again: &Event, mut tell: impl FnMut(Vec<Note>)) {
+fn watch(stop: &Event, again: &Event, tell: &mut dyn FnMut(&UserNotificationListener, Vec<Note>)) {
     let Ok(l) = UserNotificationListener::Current() else { return };
     // The user can forbid this in the privacy settings of Windows.
     if l.GetAccessStatus() != Ok(UserNotificationListenerAccessStatus::Allowed) {
@@ -118,7 +156,7 @@ fn watch(stop: &Event, again: &Event, mut tell: impl FnMut(Vec<Note>)) {
         if RegOpenKeyExW(HKEY_CURRENT_USER, path, None, KEY_NOTIFY, &mut key).is_err() {
             return;
         }
-        let ask = || RegNotifyChangeKeyValue(key, true, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME, Some(news.0), true);
+        let ask = || RegNotifyChangeKeyValue(key, true, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME, Some(news.handle()), true);
         let mut last = None;
         let mut wait = INFINITE;
         while ask().is_ok() {
@@ -126,13 +164,13 @@ fn watch(stop: &Event, again: &Event, mut tell: impl FnMut(Vec<Note>)) {
                 && last.as_ref() != Some(&now)
             {
                 last = Some(now.clone());
-                tell(now);
+                tell(&l, now);
             }
-            let woken = WaitForMultipleObjects(&[stop.0, news.0, again.0], false, wait);
+            let woken = Event::first(&[stop, &news, again], wait);
             // Some programs take their notification back once it was on screen, so look a second time.
-            wait = if woken.0 == WAIT_OBJECT_0.0 + 1 { SECOND_LOOK } else { INFINITE };
+            wait = if woken == Some(1) { SECOND_LOOK } else { INFINITE };
             // Several changes belong to one notification.
-            if woken == WAIT_OBJECT_0 || woken == WAIT_FAILED || WaitForSingleObject(stop.0, 120) == WAIT_OBJECT_0 {
+            if woken == Some(0) || Event::first(&[stop], 120).is_some() {
                 break;
             }
         }

@@ -1,4 +1,4 @@
-//! Looks for a newer version once a day, and installs it when the user says so.
+//! Looks for a newer version once an hour, and installs it when the user says so.
 //!
 //! The question goes to GitHub's public release page and carries nothing but the program name.
 //! Everything travels over HTTPS and the download must match the checksum of its release.
@@ -47,27 +47,55 @@ impl std::fmt::Display for Version {
 
 // ---- when to look ----
 
+/// How often to look while Zack is running.
+pub const EVERY: Duration = Duration::from_secs(match option_env!("ZACK_RELEASES") {
+    Some(_) => 12,
+    None => 60 * 60,
+});
+/// How soon to try again when the message would have been in the way.
+pub const SOON: Duration = Duration::from_secs(match option_env!("ZACK_RELEASES") {
+    Some(_) => 3,
+    None => 60,
+});
+
+/// The version that the user does not want to hear about for now, and until when.
 fn note() -> PathBuf {
-    config::data_dir().join("next-update-check")
+    config::data_dir().join("skipped-update")
 }
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
-/// A note far in the future comes from a wrong clock and does not count.
-pub fn is_due() -> bool {
-    let next = std::fs::read_to_string(note()).ok().and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(0);
-    now() >= next || next > now() + 30 * DAY
-}
-pub fn ask_again_in(days: u64) {
+/// Remembers that the message about this version was closed. It comes back a day later; a newer version does at once.
+pub fn skip(v: Version) {
     let _ = std::fs::create_dir_all(config::data_dir());
-    let _ = std::fs::write(note(), (now() + days * DAY).to_string());
+    let _ = std::fs::write(note(), format!("{v} {}", now() + DAY));
+}
+pub fn forget_skipped() {
+    let _ = std::fs::remove_file(note());
+}
+fn skipped(v: Version) -> bool {
+    std::fs::read_to_string(note()).is_ok_and(|s| covers(&s, v, now()))
+}
+/// A time more than a day ahead comes from a wrong clock and does not count.
+fn covers(note: &str, v: Version, now: u64) -> bool {
+    let Some((old, until)) = note.trim().split_once(' ') else { return false };
+    let until = until.parse().unwrap_or(0);
+    Version::parse(old).is_some_and(|old| v <= old) && now < until && until <= now + DAY
 }
 
 /// Asks in the background and sends `msg` when there is something newer.
 pub fn look(found: Arc<Mutex<Option<Version>>>, notify: Notify, msg: u32) {
-    ask_again_in(1);
     std::thread::spawn(move || {
-        if let Some(v) = latest().ok().flatten().filter(|v| *v > Version::own()) {
+        // Right after the start or after a sleep there may be no network yet.
+        let mut answer = latest();
+        for _ in 0..4 {
+            if answer.is_ok() {
+                break;
+            }
+            std::thread::sleep(SOON);
+            answer = latest();
+        }
+        if let Some(v) = answer.ok().flatten().filter(|v| *v > Version::own() && !skipped(*v)) {
             *found.lock().unwrap() = Some(v);
             notify.send(msg);
         }
@@ -120,6 +148,7 @@ fn sha256(data: &[u8]) -> String {
 
 /// Removes the installer of the last update.
 pub fn clean_up() {
+    let _ = std::fs::remove_file(config::data_dir().join("next-update-check")); // up to version 0.5.0
     let _ = std::fs::remove_file(folder().join(SETUP));
     let _ = std::fs::remove_dir(folder());
 }
@@ -138,6 +167,16 @@ mod tests {
         for bad in ["", "v1", "1.2", "1.2.3.4", "1.2.3-beta", "1.2.+3", "1.2.3/../x"] {
             assert_eq!(v(bad), None, "{bad}");
         }
+    }
+    #[test]
+    fn a_closed_message_stays_away_for_a_day() {
+        let v = |s| Version::parse(s).unwrap();
+        let note = format!("0.6.0 {}", 1000 + DAY);
+        assert!(covers(&note, v("0.6.0"), 1000) && covers(&note, v("0.6.0"), 999 + DAY));
+        assert!(!covers(&note, v("0.6.0"), 1000 + DAY), "the day is over");
+        assert!(!covers(&note, v("0.6.1"), 1000), "a newer version is news");
+        assert!(!covers(&note, v("0.6.0"), 5), "the clock was wrong");
+        assert!(!covers("", v("0.6.0"), 5) && !covers("0.6.0 x", v("0.6.0"), 5));
     }
     #[test]
     fn checksums() {

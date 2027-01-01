@@ -1,5 +1,6 @@
 //! The windows other programs have open, and which app each one belongs to.
 
+use super::notes::Note;
 use crate::config::Pin;
 use crate::text::wide;
 use std::collections::HashMap;
@@ -249,6 +250,13 @@ fn window_icon(h: HWND) -> Option<HICON> {
         }
     }
     (r != 0).then_some(HICON(r as *mut _))
+}
+
+/// An open window of the program that sent a notification.
+pub fn window_of(n: &Note) -> Option<isize> {
+    let all = Windows::default().list();
+    let by_id = all.iter().find(|w| n.is_from(&w.key, ""));
+    by_id.or_else(|| all.iter().find(|w| n.is_from(&w.key, &app_name(&w.key, &w.exe)))).map(|w| w.hwnd)
 }
 
 /// Brings a window to the front, the way a click on its taskbar button does.

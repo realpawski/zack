@@ -24,6 +24,8 @@ pub const MSG_SYSTEM: u32 = WM_APP + 4;
 pub const MSG_NEWS: u32 = WM_APP + 5;
 /// There is a newer version of this program.
 pub const MSG_UPDATE: u32 = WM_APP + 6;
+/// Notifications for the banner.
+pub const MSG_HEARD: u32 = WM_APP + 7;
 
 #[derive(Clone, Copy)]
 pub struct Notify(isize);

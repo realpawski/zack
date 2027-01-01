@@ -1,5 +1,6 @@
 //! Windows, input and the tray icon. Everything here runs on one thread and never blocks.
 
+pub mod banner;
 pub mod bar;
 pub mod board;
 pub mod field;
@@ -18,15 +19,18 @@ pub mod search;
 pub mod settings;
 
 use crate::config::{self, Config, Pin};
-use crate::engine::{Engine, MSG_IMAGES, MSG_NEWS, MSG_RESULTS, MSG_STATUS, MSG_SYSTEM, MSG_UPDATE, Notify, Target};
+use crate::discord::Discord;
+use crate::engine::{Engine, MSG_HEARD, MSG_IMAGES, MSG_NEWS, MSG_RESULTS, MSG_STATUS, MSG_SYSTEM, MSG_UPDATE, Notify, Target};
 use crate::rec::setup::Setup;
 use crate::rec::ui as rec;
 use crate::sys::clipboard::Clipboard;
 use crate::sys::drag::{self, Dropped};
+use crate::sys::notes::{Heard, Note};
 use crate::sys::winkey::WinKey;
 use crate::sys::{self, State, System, taskbar};
 use crate::text::{set_lang, t, wide};
 use crate::update;
+use banner::Banner;
 use bar::Bar;
 use board::Board;
 use gfx::*;
@@ -94,6 +98,8 @@ pub struct Ctx {
     pub config: Config,
     /// `None` while the user does not want it.
     pub clipboard: Option<Clipboard>,
+    /// `None` until the user wants it and has an application for it.
+    pub discord: Option<Discord>,
     pub timer: Cell<Countdown>,
     pub caret_on: Cell<bool>,
 }
@@ -117,9 +123,11 @@ pub enum Which {
     Peek,
     /// A newer version is there.
     News,
+    /// What a program has just said.
+    Banner,
 }
 impl Which {
-    const WINDOWS: [Which; 11] = [
+    const WINDOWS: [Which; 12] = [
         Which::Search,
         Which::Panel,
         Which::Settings,
@@ -131,6 +139,7 @@ impl Which {
         Which::Tip,
         Which::Peek,
         Which::News,
+        Which::Banner,
     ];
     pub fn icon(self) -> char {
         match self {
@@ -159,6 +168,8 @@ pub enum Act {
     Unpin(String),
     Open(Which),
     Peek,
+    /// The program that sent this to the front.
+    Sender(Note),
     /// The icons of other programs, over or under this point.
     Icons(Place),
     Notifications,
@@ -248,6 +259,7 @@ struct Views {
     tip: Tip,
     peek: Peek,
     news: News,
+    banner: Banner,
 }
 impl Views {
     fn get(&mut self, w: Which) -> &mut dyn View {
@@ -264,6 +276,7 @@ impl Views {
             Which::Tip => &mut self.tip,
             Which::Peek => &mut self.peek,
             Which::News => &mut self.news,
+            Which::Banner => &mut self.banner,
         }
     }
     fn find(&mut self, h: HWND) -> Option<Which> {
@@ -286,6 +299,10 @@ struct App {
     last_mouse: LPARAM,
     high_surrogate: u16,
     hub_left: Option<Instant>,
+    /// Only while the user wants to see what notifications say.
+    heard: Option<Heard>,
+    /// Where the banner is without the hub: its middle and upper edge in pixels.
+    banner_home: (i32, i32),
     /// Dropped right on the edge of the screen.
     dropped: Dropped,
     /// The file that is being pulled out of the shelf.
@@ -345,9 +362,9 @@ impl App {
         if let Some(p) = page {
             self.views.hub.turn_to(&self.ctx, p);
         }
-        // Popups replace each other; ordinary windows stay.
+        // Popups replace each other; ordinary windows stay, and news disturb nobody.
         for o in self.views.open() {
-            if o != w && !self.views.get(o).pop().sticky {
+            if o != w && w != Which::News && !self.views.get(o).pop().sticky {
                 self.close(o);
             }
         }
@@ -404,6 +421,9 @@ impl App {
                 // SAFETY: ends the message loop of the installer.
                 unsafe { PostQuitMessage(0) };
             }
+            if w == Which::Hub && self.views.banner.pop.is_open() {
+                self.timer(TIMER_ANIMATE, Some(10)); // the banner moves up
+            }
             self.schedule();
         }
     }
@@ -431,6 +451,7 @@ impl App {
             }
             busy |= more;
         }
+        busy |= self.move_banner();
         if let Some(b) = &mut self.bar {
             busy |= b.animate();
             if b.hopping() {
@@ -495,7 +516,7 @@ impl App {
                 self.open(Which::Menu);
             }
             Do::Act(a) => {
-                if w == Which::Menu || (w == Which::Peek && matches!(a, Act::Front(_))) {
+                if matches!(w, Which::Menu | Which::Banner) || (w == Which::Peek && matches!(a, Act::Front(_))) {
                     self.close(w);
                 }
                 self.act(a);
@@ -528,6 +549,13 @@ impl App {
                 sys::shell::open(&target);
             }
             Act::Open(w) => self.open(w),
+            Act::Sender(n) => {
+                if let Some(h) = sys::windows::window_of(&n) {
+                    activate(h);
+                } else {
+                    sys::shell::open(&Target::App(n.app));
+                }
+            }
             Act::Notifications => taskbar::press(&[VK_LWIN, VK_N]),
             Act::Peek => {
                 if let Some(b) = &mut self.bar {
@@ -614,6 +642,77 @@ impl App {
                 self.views.peek.hold();
             }
         }
+    }
+
+    fn apply_discord(&mut self, old: Option<&Config>) {
+        let c = &self.ctx.config;
+        if old.is_none_or(|o| (o.discord, &o.discord_id) != (c.discord, &c.discord_id)) {
+            let id = Some(&c.discord_id).filter(|i| c.discord && !i.is_empty());
+            self.ctx.discord = id.and_then(|i| Discord::start(i, Notify::new(self.main)));
+        }
+    }
+
+    // ---- banner ----
+
+    fn apply_banner(&mut self) {
+        let on = self.ctx.config.banner;
+        if on != self.heard.is_some() {
+            self.heard = on.then(|| Heard::start(Notify::new(self.main))).flatten();
+        }
+        if !on {
+            self.close(Which::Banner);
+        }
+    }
+
+    /// Shows what has come in, but never in front of a game or a film.
+    fn announce(&mut self) {
+        let new = self.heard.as_ref().map(Heard::take).unwrap_or_default();
+        if new.is_empty() || sys::windows::fullscreen_monitor().is_some() {
+            return;
+        }
+        self.views.banner.add(&self.ctx.gfx, new);
+        if !self.views.banner.pop.is_open() {
+            let space = self.space();
+            let (area, scale) = self.views.banner.pop.room(space);
+            self.banner_home = ((area.left + area.right) / 2, area.top + ((space.top + 10.0) * scale) as i32);
+            let (x, y) = self.below_hub().unwrap_or(self.banner_home);
+            let b = &mut self.views.banner;
+            let h = b.height();
+            b.pop.place = Place::Point(x, y, false);
+            b.pop.open(&self.ctx.gfx, h, space);
+            show(b.pop.hwnd, false);
+        }
+        self.paint(Which::Banner);
+        self.timer(TIMER_ANIMATE, Some(10));
+        self.schedule();
+    }
+
+    /// The middle of the lower edge of the open hub, and a little room.
+    fn below_hub(&self) -> Option<(i32, i32)> {
+        let p = &self.views.hub.pop;
+        let c = p.canvas.as_ref()?;
+        Some((p.at.0 + c.w / 2, p.at.1 + ((MARGIN + p.height + 10.0) * c.scale) as i32))
+    }
+
+    /// Makes room for the hub or takes the room back. True while there is some way left.
+    fn move_banner(&mut self) -> bool {
+        let (x, y) = self.below_hub().unwrap_or(self.banner_home);
+        let b = &mut self.views.banner;
+        let Some(c) = b.pop.canvas.as_ref().filter(|_| !b.held) else { return false };
+        let to = (x - c.w / 2, y - (MARGIN * c.scale).round() as i32);
+        let way = |from: i32, to: i32| if (to - from).abs() < 3 { to } else { from + ((to - from) as f32 * 0.42) as i32 };
+        let at = (way(b.pop.at.0, to.0), way(b.pop.at.1, to.1));
+        if at == b.pop.at {
+            return false;
+        }
+        b.pop.at = at;
+        if at == to {
+            b.pop.renew_glass();
+            self.paint(Which::Banner);
+        } else {
+            b.pop.present();
+        }
+        at != to
     }
 
     // ---- settings ----
@@ -720,6 +819,8 @@ impl App {
         let _ = config::save(&new);
         self.views.settings.draft = new.clone();
         self.apply_clipboard();
+        self.apply_banner();
+        self.apply_discord(Some(&old));
         self.ctx.engine.recorder.store(new.recorder, Relaxed);
         if old.recorder && !new.recorder {
             rec::tell(rec::Ask::Quit);
@@ -729,7 +830,7 @@ impl App {
         }
         self.register_keys();
         if !old.updates && new.updates {
-            update::ask_again_in(0);
+            update::forget_skipped();
             self.look_for_updates();
         }
         if old.win_key != new.win_key {
@@ -750,17 +851,28 @@ impl App {
     // ---- once in a while ----
 
     fn look_for_updates(&mut self) {
-        self.timer(TIMER_UPDATE, Some(60 * 60 * 1000));
-        if self.ctx.config.updates && !self.views.news.pop.is_open() && update::is_due() {
+        self.timer(TIMER_UPDATE, Some(update::EVERY.as_millis() as u32));
+        if self.ctx.config.updates && !self.views.news.busy() {
             update::look(self.views.news.found.clone(), Notify::new(self.main), MSG_UPDATE);
         }
+    }
+    /// There is a new version. Says so above the bar, but never in front of a game, a film or the quick settings.
+    fn offer_update(&mut self) {
+        if sys::windows::fullscreen_monitor().is_some() || self.views.panel.pop.is_open() {
+            return self.timer(TIMER_UPDATE, Some(update::SOON.as_millis() as u32));
+        }
+        self.open(Which::News);
     }
 
     fn second(&mut self) {
         for w in self.views.open() {
-            let d = self.views.get(w).on_tick(&self.ctx);
-            if d == Do::Paint {
-                self.paint(w);
+            match self.views.get(w).on_tick(&self.ctx) {
+                Do::Paint => {
+                    self.timer(TIMER_ANIMATE, Some(10));
+                    self.paint(w);
+                }
+                Do::Close => self.close(w),
+                _ => {}
             }
         }
         let timer = self.ctx.timer.get();
@@ -931,9 +1043,8 @@ impl App {
                 }
                 self.with(Which::Hub, |v, c| v.on_drop(c, files, 0.0, 0.0));
             }
-            // Never in front of a game or a film: the next look is an hour away.
-            MSG_UPDATE if sys::windows::fullscreen_monitor().is_some() => update::ask_again_in(0),
-            MSG_UPDATE => self.open(Which::News),
+            MSG_UPDATE => self.offer_update(),
+            MSG_HEARD => self.announce(),
             MSG_NEWS => {
                 for v in self.views.open() {
                     if self.views.get(v).on_news(&self.ctx) == Do::Paint {
@@ -1181,7 +1292,7 @@ impl App {
                 let (x, y) = self.views.get(on).pop().point(LPARAM((p.y as isize) << 16 | (p.x as isize & 0xffff)));
                 self.with(on, |v, c| v.on_drop(c, files, x, y));
             }
-            WM_MOVE if self.views.get(on).pop().sticky && !unsafe { IsIconic(hwnd) }.as_bool() => {
+            WM_MOVE if on != Which::Banner && self.views.get(on).pop().sticky && !unsafe { IsIconic(hwnd) }.as_bool() => {
                 let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
                 self.views.get(on).pop_mut().moved_to(x, y);
             }
@@ -1419,6 +1530,7 @@ fn make_views(main: HWND, config: &Config, setup: bool, window: &dyn Fn(&str, bo
         tip: Tip::new(popup("Zack Tip", 200.0, 32.0, Place::Middle)?),
         peek: Peek::new(popup("Zack Windows", 236.0, 186.0, Place::Middle)?),
         news: News::new(popup("Zack Update", news::WIDTH, news::HEIGHT, Place::Corner)?.sticky(), n),
+        banner: Banner::new(popup("Zack Banner", banner::WIDTH, banner::HEIGHT, Place::Top)?.sticky(), n),
     })
 }
 
@@ -1474,12 +1586,10 @@ pub fn run(start: Start) -> Result<Option<(Config, bool)>> {
             let kind = if normal { WS_EX_APPWINDOW } else { WS_EX_TOOLWINDOW | WS_EX_TOPMOST };
             create_window(title, WS_EX_LAYERED | kind)
         })?;
-        // Closing a window from its preview must not take the focus from what the user is doing.
-        SetWindowLongPtrW(
-            views.peek.pop.hwnd,
-            GWL_EXSTYLE,
-            GetWindowLongPtrW(views.peek.pop.hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE.0 as isize,
-        );
+        // A click on a preview or a banner must not take the focus from what the user is doing.
+        for h in [views.peek.pop.hwnd, views.banner.pop.hwnd] {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_NOACTIVATE.0 as isize);
+        }
         for h in [views.planner.pop.hwnd, views.board.pop.hwnd, views.hub.pop.hwnd] {
             DragAcceptFiles(h, true);
         }
@@ -1491,6 +1601,7 @@ pub fn run(start: Start) -> Result<Option<(Config, bool)>> {
                 system: System::start(Notify::new(main)),
                 config,
                 clipboard: None,
+                discord: None,
                 timer: Cell::default(),
                 caret_on: Cell::new(true),
             },
@@ -1502,6 +1613,8 @@ pub fn run(start: Start) -> Result<Option<(Config, bool)>> {
             last_mouse: LPARAM(0),
             high_surrogate: 0,
             hub_left: None,
+            heard: None,
+            banner_home: (0, 0),
             dropped: Dropped::default(),
             dragged: None,
             outcome: None,
@@ -1510,6 +1623,8 @@ pub fn run(start: Start) -> Result<Option<(Config, bool)>> {
         if !setup {
             drag::init();
             app.apply_clipboard();
+            app.apply_banner();
+            app.apply_discord(None);
             engine.recorder.store(app.ctx.config.recorder, Relaxed);
             let (s, p) = app.register_keys();
             app.apply_win_key();

@@ -4,7 +4,7 @@
 
 <p align="center"><a href="../../releases/latest"><img src="assets/readme/button-de.svg" height="56" alt="Für Windows laden"></a></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-de-dark.svg"><img src="assets/readme/numbers-de-light.svg" width="900" alt="typische Suche: 5 ms; CPU im Leerlauf: 0 %; das ganze Programm: 1,9 MB; Dateien auf dem Test-PC: 5,9 M"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-de-dark.svg"><img src="assets/readme/numbers-de-light.svg" width="900" alt="typische Suche: 5 ms; CPU im Leerlauf: 0 %; das ganze Programm: 2,0 MB; Dateien auf dem Test-PC: 5,9 M"></picture></p>
 
 <br>
 
@@ -88,6 +88,18 @@ Berühre oben die Mitte des Bildschirms oder öffne ihn über die Taskleiste. Du
 <img src="assets/readme/icon-shelf.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Ablage</b><br>Zieh Dateien an den oberen Bildschirmrand und hol sie später heraus, in jeden Ordner und jedes Programm.
 </td>
 </tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/banner.webp" alt="Zacks Meldungsleiste mit zwei Meldungen, von Claude und Discord">
+<br><br>
+<img src="assets/readme/icon-banner.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Meldungen</b><br>Wenn du willst. Was ein Programm meldet, steht ein paar Sekunden oben am Rand: Claude ist fertig, jemand erwähnt dich in Discord. Ein Klick bringt dich hin. Ist der Hub offen, steht es direkt darunter.
+</td>
+<td width="50%" valign="top">
+<img src="assets/discord.webp" alt="Hub mit einem Discord-Anruf zu fünft, zwei sprechen">
+<br><br>
+<img src="assets/readme/icon-discord.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Discord-Anrufe</b><br>Wenn du willst. Sieh, wer im Anruf ist und wer gerade spricht. Schalte Mikrofon oder Headset stumm oder leg auf.
+</td>
+</tr>
 </table>
 
 <br>
@@ -151,8 +163,10 @@ Lieber ohne Installation? `zack-portable.exe` läuft von überall. Braucht Windo
 
 <h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/know-de-dark.svg"><img src="assets/readme/know-de-light.svg" height="46" alt="Gut zu wissen"></picture></h2>
 
-- **Privatsphäre.** Keine Telemetrie. Zack geht nur online, wenn du im Web suchst, den Downloader benutzt, Songtexte einschaltest oder nach Updates suchen lässt. Für Updates fragt es einmal am Tag bei GitHub nach der neuesten Versionsnummer und schickt nichts über dich oder deinen PC mit. Für die Windows-Taste prüft eine Tastaturabfrage genau eine Sache: wurde sie allein gedrückt. Nichts wird gespeichert, siehe [`winkey.rs`](src/sys/winkey.rs). Für die Zahlen an den Symbolen liest Zack, welches Programm eine Benachrichtigung geschickt hat, nie deren Inhalt; das kannst du abschalten.
+- **Privatsphäre.** Keine Telemetrie. Zack geht nur online, wenn du im Web suchst, den Downloader benutzt, Songtexte oder Discord-Anrufe einschaltest oder nach Updates suchen lässt. Für Updates fragt es einmal pro Stunde bei GitHub nach der neuesten Versionsnummer und schickt nichts über dich oder deinen PC mit. Für die Windows-Taste prüft eine Tastaturabfrage genau eine Sache: wurde sie allein gedrückt. Nichts wird gespeichert, siehe [`winkey.rs`](src/sys/winkey.rs). Für die Zahlen an den Symbolen sieht Zack nur nach, von wem eine Benachrichtigung ist; das kannst du abschalten. Die Meldungen am oberen Rand sind anfangs aus. Solange sie an sind, liest Zack auch den Text, um ihn zu zeigen, und speichert oder verschickt nichts davon.
 - **Songtexte** sind anfangs aus. Solange sie an sind, gehen Titel, Künstler und Länge des laufenden Lieds an [lrclib.net](https://lrclib.net), eine freie Songtext-Datenbank.
+- **Die Meldungen am oberen Rand** kommen von Windows. Was gemeldet wird, stellst du also in Discord oder Claude ein. Zack ersetzt nicht die Meldungen, die Windows unten rechts zeigt, und bleibt still, solange ein Programm den ganzen Bildschirm füllt.
+- **Discord-Anrufe** musst du einmal einrichten, denn Discord öffnet seine Sprachsteuerung nur für geprüfte Apps oder für eine eigene. Der Hub führt dich durch: Erstelle im [Entwicklerportal](https://discord.com/developers/applications) eine kostenlose Anwendung, schalte dort auf der Seite OAuth2 *Public Client* ein und trage den Redirect `http://localhost` ein, dann füge die Application ID in Zack ein. Zack spricht mit dem Discord-Programm auf deinem PC und für Anmeldung und Profilbilder mit den Servern von Discord, sonst mit niemandem. Der Schlüssel dafür liegt verschlüsselt auf deinem PC. Discord lässt immer nur eine App an die Spracheinstellungen, ein Stream Deck muss solange also vielleicht warten.
 - **Der Zwischenablage-Verlauf** liegt nur im Arbeitsspeicher und ist weg, wenn du Zack beendest. Er lässt weg, was Passwortmanager als geheim markieren, und lässt sich abschalten.
 - **Die Windows-Taste** öffnet weiter das Startmenü, solange ein Programm mit Adminrechten vorne ist.
 - **Symbole anderer Programme** (neben der Windows-Uhr) bleiben bei Windows. Der kleine Pfeil in Zacks Leiste öffnet sie direkt darüber.

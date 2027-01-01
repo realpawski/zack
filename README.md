@@ -4,7 +4,7 @@
 
 <p align="center"><a href="../../releases/latest"><img src="assets/readme/button-en.svg" height="56" alt="Download for Windows"></a></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-en-dark.svg"><img src="assets/readme/numbers-en-light.svg" width="900" alt="typical search: 5 ms; CPU while idle: 0 %; the whole program: 1.9 MB; files on the test PC: 5.9 M"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-en-dark.svg"><img src="assets/readme/numbers-en-light.svg" width="900" alt="typical search: 5 ms; CPU while idle: 0 %; the whole program: 2.0 MB; files on the test PC: 5.9 M"></picture></p>
 
 <br>
 
@@ -86,6 +86,18 @@ Touch the top middle of the screen, or open it from the taskbar. Typing the name
 <img src="assets/shelf.webp" alt="Hub with four files">
 <br><br>
 <img src="assets/readme/icon-shelf.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Shelf</b><br>Drag files to the top edge of the screen and pull them out later, into any folder or program.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/banner.webp" alt="Zack's banner with two notifications, from Claude and Discord">
+<br><br>
+<img src="assets/readme/icon-banner.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Notifications</b><br>Optional. What a program tells you appears at the upper edge for a few seconds: Claude is done, someone mentions you in Discord. Click it to go there. While the hub is open, it waits right below.
+</td>
+<td width="50%" valign="top">
+<img src="assets/discord.webp" alt="Hub with a Discord call of five people, two of them speaking">
+<br><br>
+<img src="assets/readme/icon-discord.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Discord calls</b><br>Optional. See who is in the call and who is speaking. Mute your microphone, your headset, or hang up.
 </td>
 </tr>
 </table>
@@ -175,8 +187,10 @@ Measure your own: `cargo run --release --example bench -- C:\some\empty\folder`
 
 <h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/know-en-dark.svg"><img src="assets/readme/know-en-light.svg" height="46" alt="Good to know"></picture></h2>
 
-- **Privacy.** No telemetry. Zack goes online only when you search the web, use the downloader, switch on lyrics or let it look for updates. For updates it asks GitHub once a day for the latest version number, without sending anything about you or your PC. The Windows key option uses a keyboard hook that checks one thing: was the Windows key pressed alone. Nothing is stored; see [`winkey.rs`](src/sys/winkey.rs). For the numbers on the icons Zack reads which program sent a notification, never what it says; you can switch that off.
+- **Privacy.** No telemetry. Zack goes online only when you search the web, use the downloader, switch on lyrics or Discord calls, or let it look for updates. For updates it asks GitHub once an hour for the latest version number, without sending anything about you or your PC. The Windows key option uses a keyboard hook that checks one thing: was the Windows key pressed alone. Nothing is stored; see [`winkey.rs`](src/sys/winkey.rs). For the numbers on the icons Zack only looks at who sent a notification; you can switch that off. The notifications at the upper edge are off at first. While they are on, Zack also reads the text to show it, and keeps or sends none of it.
 - **Lyrics** are off at first. While they are on, title, artist and length of the song you play go to [lrclib.net](https://lrclib.net), a free lyrics database.
+- **Notifications at the upper edge** come from Windows, so you choose in Discord or Claude what they notify you about. Zack does not replace the ones Windows shows at the bottom right, and stays quiet while a program fills the screen.
+- **Discord calls** need a small one-time setup, because Discord opens its voice controls only to apps it has approved or to an app of your own. The hub leads you through it: create a free application in the [developer portal](https://discord.com/developers/applications), on its OAuth2 page switch on *Public Client* and add the redirect `http://localhost`, then paste the Application ID into Zack. Zack talks to the Discord program on your PC and to Discord's servers for the sign-in and the profile pictures, to nobody else. The key for it is stored encrypted on your PC. Discord lets only one app at a time change voice settings, so a Stream Deck may have to wait meanwhile.
 - **The clipboard history** is kept in memory only and is gone when Zack quits. It leaves out what password managers mark as secret, and you can switch it off.
 - **The Windows key** still opens the start menu while a program that runs as administrator is in front.
 - **Icons of other programs** (next to the Windows clock) stay with Windows. The small arrow in Zack's bar opens them right above it.

@@ -2,10 +2,12 @@
 
 use super::gfx::Canvas;
 use crate::engine::{Image, MSG_NEWS, Notify};
+use crate::http;
 use crate::sys::shell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::UI::Shell::SHCreateMemStream;
 
 type Loaded = Arc<Mutex<Vec<(String, Option<Image>)>>>;
 
@@ -14,11 +16,31 @@ pub struct Pictures {
     size: i32,
     loaded: Loaded,
     have: HashMap<String, Option<ID2D1Bitmap>>,
+    /// Pictures from the web, so that they are fetched only once.
+    web: Arc<Mutex<HashMap<String, Image>>>,
+}
+
+/// Pictures from the web to remember.
+const KEEP: usize = 64;
+
+fn from_web(url: &str, size: i32, known: &Mutex<HashMap<String, Image>>) -> Option<Image> {
+    if let Some(i) = known.lock().unwrap().get(url) {
+        return Some(i.clone());
+    }
+    let body = http::get(url, true, 2 << 20, &mut |_| ()).ok()?.body;
+    // SAFETY: the stream copies the bytes.
+    let i = super::gfx::decode(&unsafe { SHCreateMemStream(Some(&body)) }?, size as u32)?;
+    let mut k = known.lock().unwrap();
+    if k.len() >= KEEP {
+        k.clear();
+    }
+    k.insert(url.to_owned(), i.clone());
+    Some(i)
 }
 
 impl Pictures {
     pub fn new(notify: Notify, size: i32) -> Pictures {
-        Pictures { notify, size, loaded: Loaded::default(), have: HashMap::new() }
+        Pictures { notify, size, loaded: Loaded::default(), have: HashMap::new(), web: Arc::default() }
     }
 
     /// Loads everything in `paths` that is not here yet, on one thread.
@@ -28,11 +50,11 @@ impl Pictures {
             return;
         }
         self.have.extend(new.iter().map(|p| (p.clone(), None)));
-        let (loaded, notify, size) = (self.loaded.clone(), self.notify, self.size);
+        let (loaded, notify, size, web) = (self.loaded.clone(), self.notify, self.size, self.web.clone());
         std::thread::spawn(move || {
             shell::init_com();
             for p in new {
-                let i = shell::image_of(&p, size);
+                let i = if p.starts_with("https://") { from_web(&p, size, &web) } else { shell::image_of(&p, size) };
                 loaded.lock().unwrap().push((p, i));
                 notify.send(MSG_NEWS);
             }

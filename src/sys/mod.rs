@@ -4,6 +4,7 @@ pub mod audio;
 pub mod brightness;
 pub mod clipboard;
 pub mod drag;
+pub mod event;
 pub mod notes;
 pub mod registry;
 pub mod shell;

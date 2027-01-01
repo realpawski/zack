@@ -8,9 +8,12 @@ use crate::rec::ui as rec;
 use crate::text::{Lang, set_lang, t};
 use crate::update::Version;
 
-pub const WIDTH: f32 = 600.0;
-pub const HEIGHT: f32 = 948.0;
+pub const WIDTH: f32 = 2.0 * (PAD + COLUMN) + 52.0;
+pub const HEIGHT: f32 = 632.0;
 const PAD: f32 = 26.0;
+/// Width of each of the two columns, and where the second one begins.
+const COLUMN: f32 = 548.0;
+const SIDE: f32 = WIDTH - PAD - COLUMN;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hot {
@@ -22,7 +25,9 @@ enum Hot {
     Position(usize),
     Mode(usize),
     Marks,
+    Banner,
     Notch,
+    Discord,
     Clipboard,
     Lyrics,
     Recorder,
@@ -74,9 +79,10 @@ impl Settings {
     fn spots(&self, g: &Gfx) -> Vec<(Hot, Rect)> {
         let right = WIDTH - PAD;
         let mut v = vec![(Hot::Close, rect(right - 34.0, 20.0, 36.0, 36.0))];
+        let middle = PAD + COLUMN;
         let chips = |y: f32, labels: &[&str], hot: &dyn Fn(usize) -> Hot, v: &mut Vec<_>| {
             let widths: Vec<f32> = labels.iter().map(|l| g.measure(l, 13.5, 600) + 26.0).collect();
-            let mut x = right - widths.iter().sum::<f32>() - 4.0 * (labels.len() - 1) as f32;
+            let mut x = middle - widths.iter().sum::<f32>() - 4.0 * (labels.len() - 1) as f32;
             for (i, w) in widths.iter().enumerate() {
                 v.push((hot(i), rect(x, y + 7.0, *w, 32.0)));
                 x += w + 4.0;
@@ -85,24 +91,20 @@ impl Settings {
         chips(Self::LANG, &Lang::ALL.map(Lang::name), &Hot::Lang, &mut v);
         for i in 0..2 {
             let w = (g.measure(&self.key_label(i), 14.0, 600) + 32.0).max(120.0);
-            v.push((Hot::Key(i), rect(right - w, Self::KEYS + 46.0 * i as f32 + 6.0, w, 34.0)));
+            v.push((Hot::Key(i), rect(middle - w, Self::KEYS + 46.0 * i as f32 + 6.0, w, 34.0)));
         }
-        let toggle = |y: f32| rect(right - 50.0, y + 9.0, 50.0, 28.0);
+        let toggle = |y: f32| rect(middle - 50.0, y + 9.0, 50.0, 28.0);
         v.push((Hot::WinKey, toggle(Self::KEYS + 92.0)));
         v.push((Hot::Bar, toggle(Self::BAR)));
         chips(Self::BAR + 52.0, &[t("Bottom"), t("Top")], &Hot::Position, &mut v);
         chips(Self::BAR + 98.0, &[t("Own space"), t("Over windows"), t("Only at the edge")], &Hot::Mode, &mut v);
         v.push((Hot::Marks, toggle(Self::BAR + 144.0)));
-        v.push((Hot::Notch, toggle(Self::MORE)));
-        v.push((Hot::Clipboard, toggle(Self::MORE + 48.0)));
-        v.push((Hot::Lyrics, toggle(Self::MORE + 96.0)));
-        v.push((Hot::Recorder, toggle(Self::MORE + 144.0)));
+        let more = [Hot::Notch, Hot::Banner, Hot::Discord, Hot::Clipboard, Hot::Lyrics, Hot::Recorder, Hot::Autostart, Hot::Updates];
+        v.extend(more.into_iter().enumerate().map(|(i, h)| (h, rect(right - 50.0, Self::more(i) + 9.0, 50.0, 28.0))));
         if self.draft.recorder && !self.setup {
             let w = g.measure(t("Set up"), 13.5, 600) + 26.0;
-            v.push((Hot::RecorderSetup, rect(right - 60.0 - w, Self::MORE + 151.0, w, 32.0)));
+            v.push((Hot::RecorderSetup, rect(right - 60.0 - w, Self::more(5) + 7.0, w, 32.0)));
         }
-        v.push((Hot::Autostart, toggle(Self::MORE + 192.0)));
-        v.push((Hot::Updates, toggle(Self::MORE + 236.0)));
         let label = if self.setup { t("Install") } else { t("Done") };
         let w = (g.measure(label, 15.0, 600) + 56.0).max(130.0);
         v.push((Hot::Done, rect(right - w, HEIGHT - 66.0, w, 42.0)));
@@ -119,7 +121,11 @@ impl Settings {
     const LANG: f32 = 74.0;
     const KEYS: f32 = 160.0;
     const BAR: f32 = 348.0;
-    const MORE: f32 = 584.0;
+
+    /// A row in the second column.
+    fn more(i: usize) -> f32 {
+        112.0 + 50.0 * i as f32
+    }
 
     fn key_label(&self, i: usize) -> String {
         if self.recording == Some(i) {
@@ -210,7 +216,9 @@ impl View for Settings {
             Hot::Position(i) => d.bar_top = i == 1,
             Hot::Mode(i) => d.bar_mode = MODES[i],
             Hot::Marks => d.marks = !d.marks,
+            Hot::Banner => d.banner = !d.banner,
             Hot::Notch => d.notch = !d.notch,
+            Hot::Discord => d.discord = !d.discord,
             Hot::Clipboard => d.clipboard = !d.clipboard,
             Hot::Lyrics => d.lyrics = !d.lyrics,
             Hot::Recorder => d.recorder = !d.recorder,
@@ -242,20 +250,22 @@ impl View for Settings {
         let title = if self.setup { t("Set up Zack") } else { t("Settings") };
         c.text(g, title, rect(PAD, 18.0, 400.0, 40.0), 23.0, 600, white(1.0), Align::Left);
 
-        let label = |y: f32, name: &str, about: &str, dim: bool| {
+        let row = |x: f32, y: f32, name: &str, about: &str, dim: bool| {
             let a = if dim { 0.4 } else { 1.0 };
             let at = if about.is_empty() { y + 11.0 } else { y + 3.0 };
-            c.text(g, name, rect(PAD, at, 330.0, 23.0), 15.0, 500, white(0.95 * a), Align::Left);
+            c.text(g, name, rect(x, at, 400.0, 23.0), 15.0, 500, white(0.95 * a), Align::Left);
             if !about.is_empty() {
-                c.text(g, about, rect(PAD, y + 25.0, WIDTH - 2.0 * PAD - 64.0, 18.0), 12.5, 400, white(0.55 * a), Align::Left);
+                c.text(g, about, rect(x, y + 25.0, COLUMN - 64.0, 18.0), 12.5, 400, white(0.55 * a), Align::Left);
             }
         };
-        let head = |y: f32, name: &str| {
-            c.fill(rect(PAD, y - 38.0, WIDTH - 2.0 * PAD, 1.0), 0.0, white(0.10));
-            c.text(g, name, rect(PAD, y - 28.0, 300.0, 20.0), 12.5, 600, c.accent, Align::Left);
+        let label = |y: f32, name: &str, about: &str, dim: bool| row(PAD, y, name, about, dim);
+        let more = |i: usize, name: &str, about: &str| row(SIDE, Self::more(i), name, about, false);
+        let head = |x: f32, y: f32, name: &str| {
+            c.fill(rect(x, y - 38.0, COLUMN, 1.0), 0.0, white(0.10));
+            c.text(g, name, rect(x, y - 28.0, 300.0, 20.0), 12.5, 600, c.accent, Align::Left);
         };
         label(Self::LANG, t("Language"), "", false);
-        head(Self::KEYS, t("Shortcuts"));
+        head(PAD, Self::KEYS, t("Shortcuts"));
         let warn = t("Already used by another program. Try a different one.");
         for (i, name) in [t("Search"), t("Quick settings")].into_iter().enumerate() {
             label(Self::KEYS + 46.0 * i as f32, name, if self.taken == Some(i) { warn } else { "" }, false);
@@ -266,26 +276,28 @@ impl View for Settings {
             t("Shortcuts such as Win+E keep working. Off: the start menu opens as usual."),
             false,
         );
-        head(Self::BAR, t("Taskbar"));
+        head(PAD, Self::BAR, t("Taskbar"));
         label(Self::BAR, t("Replace the Windows taskbar"), t("Yours comes back the moment you switch this off or quit Zack."), false);
         label(Self::BAR + 52.0, t("Position"), "", !d.bar);
         label(Self::BAR + 98.0, t("Behaviour"), "", !d.bar);
-        let about = t("A number on the icon. Zack sees who sent something, never what it says.");
+        let about = t("A number on the icon. For this, Zack only looks at who has sent something.");
         label(Self::BAR + 144.0, t("Show new notifications"), about, !d.bar);
-        head(Self::MORE, t("More"));
-        label(Self::MORE, t("Hub at the upper edge"), t("Touch the top middle of the screen for music, timer and tools."), false);
+        head(SIDE, Self::more(0), t("More"));
+        more(0, t("Hub at the upper edge"), t("Touch the top middle of the screen for music, timer and tools."));
+        more(1, t("Notifications at the upper edge"), t("What a program says, for a few seconds. Nothing of it is kept or sent."));
+        more(2, t("Discord calls in the hub"), t("Who is speaking, your microphone and headset. Talks to Discord only."));
         let about = t("Kept in memory only. Leaves out what password managers mark as secret.");
-        label(Self::MORE + 48.0, t("Clipboard history"), about, false);
-        label(Self::MORE + 96.0, t("Song lyrics"), t("Sends title, artist and length of the song to lrclib.net."), false);
+        more(3, t("Clipboard history"), about);
+        more(4, t("Song lyrics"), t("Sends title, artist and length of the song to lrclib.net."));
         let about = match &self.area_key {
             _ if !d.recorder || self.setup => t("Camera above, a part of the screen below. Off, it uses nothing.").to_owned(),
             Some(k) => format!("{}: {}", t("Choose an area"), super::key_name(k)),
             None => warn.to_owned(),
         };
-        label(Self::MORE + 144.0, t("Recorder for vertical videos"), &about, false);
-        label(Self::MORE + 192.0, t("Start with Windows"), "", false);
+        more(5, t("Recorder for vertical videos"), &about);
+        more(6, t("Start with Windows"), "");
         let about = format!("{} {}", t("Asks before it installs anything. This is version"), Version::own());
-        label(Self::MORE + 236.0, t("Look for updates"), &about, false);
+        more(7, t("Look for updates"), &about);
 
         for (hot, r) in self.spots(g) {
             let hover = self.hot == Some(hot);
@@ -321,7 +333,9 @@ impl View for Settings {
                 Hot::Position(i) => chip((i == 1) == d.bar_top, if i == 0 { t("Bottom") } else { t("Top") }, !d.bar),
                 Hot::Mode(i) => chip(MODES[i] == d.bar_mode, [t("Own space"), t("Over windows"), t("Only at the edge")][i], !d.bar),
                 Hot::Marks => toggle(d.marks && d.bar),
+                Hot::Banner => toggle(d.banner),
                 Hot::Notch => toggle(d.notch),
+                Hot::Discord => toggle(d.discord),
                 Hot::Clipboard => toggle(d.clipboard),
                 Hot::Lyrics => toggle(d.lyrics),
                 Hot::Recorder => toggle(d.recorder),

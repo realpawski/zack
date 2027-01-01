@@ -1,5 +1,5 @@
 //! The hub hangs from the middle of the upper edge: music, mixer, timer, a list, the clipboard,
-//! a shelf for files, and the way to the other tools.
+//! a shelf for files, voice calls in Discord, and the way to the other tools.
 
 mod draw;
 mod keep;
@@ -10,6 +10,7 @@ use super::gfx::*;
 use super::pictures::Pictures;
 use super::{Ctx, Do, Pop, View, Which};
 use crate::config::Config;
+use crate::discord::{self, Call, Order, Stage};
 use crate::engine::{Image, Notify, Target};
 use crate::lyrics::{Found, Lyrics, line_at};
 use crate::sys::clipboard::{Clip, Content};
@@ -40,6 +41,9 @@ const TILES: usize = 5;
 const TILE: Rect = rect(24.0, TOP + 2.0, 96.0, 104.0);
 const GAP: f32 = 8.0;
 
+/// People in a call.
+const FACE: Rect = rect(24.0, TOP + 56.0, 96.0, 82.0);
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Music,
@@ -48,13 +52,15 @@ pub enum Page {
     List,
     Clips,
     Files,
+    /// Only if the user wants it.
+    Discord,
     More,
 }
 
 impl Page {
-    const ALL: [Page; 7] = [Page::Music, Page::Mixer, Page::Timer, Page::List, Page::Clips, Page::Files, Page::More];
+    const ALL: [Page; 8] = [Page::Music, Page::Mixer, Page::Timer, Page::List, Page::Clips, Page::Files, Page::Discord, Page::More];
     pub fn icon(self) -> char {
-        ['\u{EC4F}', '\u{E767}', '\u{E916}', '\u{E9D5}', '\u{E77F}', '\u{E8B7}', '\u{F0E2}'][self as usize]
+        ['\u{EC4F}', '\u{E767}', '\u{E916}', '\u{E9D5}', '\u{E77F}', '\u{E8B7}', '\u{E95B}', '\u{F0E2}'][self as usize]
     }
 }
 
@@ -82,6 +88,12 @@ enum Hot {
     Clear,
     SwitchOn,
     Tool(usize),
+    /// A step on the way to Discord.
+    Step(usize),
+    Connect,
+    Mic,
+    Headset,
+    Leave,
 }
 
 /// One line of the mixer.
@@ -125,6 +137,13 @@ pub struct Hub {
     /// A file that is held down: a click or the beginning of a drag.
     held: Option<(usize, f32, f32)>,
     pictures: Pictures,
+    /// The user wants the page for Discord.
+    discord: bool,
+    /// Whether Zack has the number of an application to ask Discord with.
+    known: bool,
+    call: Call,
+    /// What was in the clipboard is no such number.
+    wrong: bool,
 }
 
 impl Hub {
@@ -150,11 +169,19 @@ impl Hub {
             shelf: vec![],
             held: None,
             pictures: Pictures::new(n, 112),
+            discord: false,
+            known: false,
+            call: Call::default(),
+            wrong: false,
         }
     }
 
     pub fn turn_to(&mut self, c: &Ctx, page: Page) {
         (self.page, self.first, self.hot, self.held, self.drag, self.adding) = (page, 0, None, None, None, None);
+        self.wrong = false;
+        if let Some(d) = c.discord.as_ref().filter(|_| page == Page::Discord) {
+            d.look();
+        }
         self.refresh(c);
     }
 
@@ -162,6 +189,11 @@ impl Hub {
     pub fn refresh(&mut self, c: &Ctx) {
         self.recorder = c.config.recorder;
         self.wordy = c.config.lyrics && self.state.media.is_some();
+        (self.discord, self.known) = (c.config.discord, c.discord.is_some());
+        self.call = c.discord.as_ref().map(|d| d.call()).unwrap_or_default();
+        if self.page == Page::Discord && !self.discord {
+            self.page = Page::Music;
+        }
         match self.page {
             Page::Music if c.config.lyrics => self.want_lyrics(),
             Page::Mixer => {
@@ -181,6 +213,7 @@ impl Hub {
                 }
             }
             Page::Files => self.pictures.want(self.shelf.iter().map(String::as_str)),
+            Page::Discord => self.pictures.want(self.call.people.iter().map(|p| p.face.as_str())),
             _ => {}
         }
         self.first = self.first.min(self.last());
@@ -299,7 +332,33 @@ impl Hub {
         self.turn_to(c, Page::Files);
     }
 
+    // ---- discord ----
+
+    fn in_call(&self) -> bool {
+        self.call.stage == Stage::Ready && !self.call.channel.is_empty()
+    }
+
+    fn step(&mut self, c: &Ctx, i: usize) -> Do {
+        match i {
+            0 => shell::open(&Target::Web(discord::PORTAL.into())),
+            1 => shell::copy_text(self.pop.hwnd, discord::REDIRECT),
+            _ => {
+                let id = shell::paste_text(self.pop.hwnd).map(|s| s.trim().to_owned()).filter(|s| discord::is_id(s));
+                self.wrong = id.is_none();
+                if let Some(discord_id) = id {
+                    return Do::Settings(Box::new(Config { discord_id, ..c.config.clone() }));
+                }
+            }
+        }
+        Do::Paint
+    }
+
     // ---- layout ----
+
+    /// The pages the user can turn to.
+    fn pages(&self) -> Vec<Page> {
+        Page::ALL.into_iter().filter(|p| *p != Page::Discord || self.discord).collect()
+    }
 
     /// Entries on this page, and how many of them are visible at once.
     fn len(&self) -> usize {
@@ -308,32 +367,34 @@ impl Hub {
             Page::List => self.tasks.len(),
             Page::Clips => self.clips.len(),
             Page::Files => self.shelf.len(),
+            Page::Discord if self.in_call() => self.call.people.len(),
             _ => 0,
         }
     }
     fn fits(&self) -> usize {
         match self.page {
-            Page::Files => 2 * TILES,
+            Page::Files | Page::Discord => 2 * TILES,
             Page::List if self.adding.is_some() => SEE - 1,
             _ => SEE,
         }
     }
     /// How many entries scroll by at once.
-    fn step(&self) -> usize {
-        if self.page == Page::Files { TILES } else { 1 }
+    fn leap(&self) -> usize {
+        if matches!(self.page, Page::Files | Page::Discord) { TILES } else { 1 }
     }
     /// The furthest one can scroll.
     fn last(&self) -> usize {
-        self.len().saturating_sub(self.fits()).div_ceil(self.step()) * self.step()
+        self.len().saturating_sub(self.fits()).div_ceil(self.leap()) * self.leap()
     }
     fn shown(&self) -> std::ops::Range<usize> {
         self.first..self.len().min(self.first + self.fits())
     }
     /// Place of the visible entry `n`.
     fn place(&self, n: usize) -> Rect {
-        if self.page == Page::Files {
+        if matches!(self.page, Page::Files | Page::Discord) {
+            let t = if self.page == Page::Files { TILE } else { FACE };
             let (col, row) = ((n % TILES) as f32, (n / TILES) as f32);
-            return rect(TILE.x + col * (TILE.w + GAP), TILE.y + row * (TILE.h + 2.0), TILE.w, TILE.h);
+            return rect(t.x + col * (t.w + GAP), t.y + row * (t.h + 2.0), t.w, t.h);
         }
         let n = n + (self.page == Page::List && self.adding.is_some()) as usize;
         rect(16.0, TOP + n as f32 * ROW, WIDTH - 32.0, ROW - 4.0)
@@ -346,14 +407,17 @@ impl Hub {
             Page::List if self.tasks.iter().any(|t| t.done) => Some((Hot::Clear, t("Clear done"), false)),
             Page::Clips if !self.clips.is_empty() => Some((Hot::Clear, t("Clear"), false)),
             Page::Files if !self.shelf.is_empty() => Some((Hot::Clear, t("Clear"), false)),
+            Page::Discord if self.known && !self.in_call() => Some((Hot::Clear, t("Disconnect"), false)),
             _ => None,
         }
     }
 
     fn spots(&self, c: &Ctx) -> Vec<(Hot, Rect)> {
         let right = WIDTH - 22.0;
-        let mut v: Vec<_> =
-            Page::ALL.into_iter().enumerate().map(|(i, p)| (Hot::Tab(p), rect(22.0 + i as f32 * 46.0, 12.0, 40.0, 32.0))).collect();
+        let pages = self.pages();
+        let (pitch, wide) = if pages.len() > 7 { (40.0, 36.0) } else { (46.0, 40.0) };
+        let tab = |(i, p)| (Hot::Tab(p), rect(22.0 + i as f32 * pitch, 12.0, wide, 32.0));
+        let mut v: Vec<_> = pages.into_iter().enumerate().map(tab).collect();
         let mut edge = right;
         if self.page == Page::List {
             edge -= 32.0;
@@ -406,6 +470,25 @@ impl Hub {
                     v.push((Hot::Row(i), r));
                 }
             }
+            Page::Discord if !self.known => {
+                for i in 0..3 {
+                    let w = c.gfx.measure(self.step_label(i), 13.0, 600) + 30.0;
+                    v.push((Hot::Step(i), rect(right - 2.0 - w, TOP + 40.0 + i as f32 * ROW, w, 32.0)));
+                }
+            }
+            Page::Discord => match &self.call.stage {
+                Stage::Ask | Stage::Trouble(_) => {
+                    let w = c.gfx.measure(self.connect_label(), 14.0, 600) + 44.0;
+                    v.push((Hot::Connect, rect((WIDTH - w) / 2.0, TOP + 44.0, w, 36.0)));
+                }
+                Stage::Ready => {
+                    let list = [Hot::Mic, Hot::Headset, Hot::Leave];
+                    let list = &list[..if self.in_call() { 3 } else { 2 }];
+                    let x = right - 2.0 - list.len() as f32 * 50.0 + 6.0;
+                    v.extend(list.iter().enumerate().map(|(i, h)| (*h, rect(x + i as f32 * 50.0, TOP, 44.0, 44.0))));
+                }
+                _ => {}
+            },
             Page::More => {
                 let w = (WIDTH - 48.0 - 2.0 * GAP) / 3.0;
                 for i in 0..TOOLS.len() - !self.recorder as usize {
@@ -431,6 +514,13 @@ impl Hub {
         now.set(Duration::from_secs(to.max(60) as u64));
         c.timer.set(now);
         Do::Timer
+    }
+
+    fn step_label(&self, i: usize) -> &'static str {
+        [t("Open page"), t("Copy address"), t("Paste ID")][i]
+    }
+    fn connect_label(&self) -> &'static str {
+        if self.call.stage == Stage::Ask { t("Connect") } else { t("Try again") }
     }
 
     /// Made-up content for screenshots.
@@ -466,6 +556,13 @@ impl View for Hub {
             Page::List if n > 0 || self.adding.is_some() => rows(n + self.adding.is_some() as usize),
             Page::Mixer | Page::Clips if n > 0 => rows(n),
             Page::Clips if self.off => EMPTY + 20.0,
+            Page::Discord if !self.known => TOP + 40.0 + 3.0 * ROW + 6.0,
+            Page::Discord => match self.call.stage {
+                Stage::Ready if n > 0 => FACE.y + n.div_ceil(TILES) as f32 * (FACE.h + 2.0) + 12.0,
+                Stage::Ready => TOP + 62.0,
+                Stage::Ask | Stage::Trouble(_) => EMPTY + 20.0,
+                _ => EMPTY,
+            },
             Page::Files if n > TILES => TILE.y + 2.0 * TILE.h + 18.0,
             Page::Files => TILE.y + TILE.h + 16.0,
             Page::More => TOP + if self.recorder { 184.0 } else { 126.0 },
@@ -511,7 +608,7 @@ impl View for Hub {
     }
     fn on_news(&mut self, c: &Ctx) -> Do {
         self.pictures.take(self.pop.canvas.as_ref());
-        if self.page == Page::Clips {
+        if self.page == Page::Clips || c.discord.is_some() {
             self.refresh(c);
         }
         Do::Paint
@@ -545,9 +642,9 @@ impl View for Hub {
         match vk {
             0x1B => return Do::Close,
             0x09 => {
-                let n = Page::ALL.len();
-                let to = (self.page as usize + if shift { n - 1 } else { 1 }) % n;
-                self.turn_to(c, Page::ALL[to]);
+                let pages = self.pages();
+                let (n, at) = (pages.len(), pages.iter().position(|p| *p == self.page).unwrap_or(0));
+                self.turn_to(c, pages[(at + if shift { n - 1 } else { 1 }) % n]);
             }
             0x56 if ctrl && self.page == Page::Files => {
                 let files = shell::paste_files(self.pop.hwnd);
@@ -589,7 +686,7 @@ impl View for Hub {
         if self.page == Page::Timer {
             return self.shift(c, if up { 1 } else { -1 });
         }
-        let step = self.step();
+        let step = self.leap();
         let to = if up { self.first.saturating_sub(step) } else { (self.first + step).min(self.last()) };
         if std::mem::replace(&mut self.first, to) == to { Do::Nothing } else { Do::Paint }
     }
@@ -658,6 +755,22 @@ impl View for Hub {
                     }
                 }
                 self.refresh(c);
+            }
+            Hot::Clear if self.page == Page::Discord => {
+                discord::forget();
+                return Do::Settings(Box::new(Config { discord_id: String::new(), ..c.config.clone() }));
+            }
+            Hot::Step(i) => return self.step(c, i),
+            Hot::Connect | Hot::Mic | Hot::Headset | Hot::Leave => {
+                if let Some(d) = &c.discord {
+                    d.order(match hot {
+                        Hot::Connect => Order::Connect,
+                        Hot::Mic => Order::Mute(!self.call.mute),
+                        Hot::Headset => Order::Deafen(!self.call.deaf),
+                        _ => Order::Leave,
+                    });
+                }
+                return Do::Nothing; // the page changes when Discord has done it
             }
             Hot::Clear => {
                 match self.page {

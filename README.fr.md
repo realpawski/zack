@@ -4,7 +4,7 @@
 
 <p align="center"><a href="../../releases/latest"><img src="assets/readme/button-fr.svg" height="56" alt="Télécharger pour Windows"></a></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-fr-dark.svg"><img src="assets/readme/numbers-fr-light.svg" width="900" alt="recherche typique: 5 ms; CPU au repos: 0 %; le programme entier: 1,9 MB; fichiers sur le PC de test: 5,9 M"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-fr-dark.svg"><img src="assets/readme/numbers-fr-light.svg" width="900" alt="recherche typique: 5 ms; CPU au repos: 0 %; le programme entier: 2,0 MB; fichiers sur le PC de test: 5,9 M"></picture></p>
 
 <br>
 
@@ -88,6 +88,18 @@ Touchez le milieu du bord supérieur de l’écran ou ouvrez-le depuis la barre.
 <img src="assets/readme/icon-shelf.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Étagère</b><br>Glissez des fichiers vers le bord supérieur de l’écran et reprenez-les plus tard, vers n’importe quel dossier ou programme.
 </td>
 </tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/banner.webp" alt="Le bandeau de Zack avec deux notifications, de Claude et de Discord">
+<br><br>
+<img src="assets/readme/icon-banner.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Notifications</b><br>Facultatif. Ce qu’un programme signale s’affiche quelques secondes en haut de l’écran : Claude a terminé, quelqu’un vous mentionne sur Discord. Un clic vous y emmène. Si le hub est ouvert, c’est juste en dessous.
+</td>
+<td width="50%" valign="top">
+<img src="assets/discord.webp" alt="Hub avec un appel Discord à cinq, deux personnes parlent">
+<br><br>
+<img src="assets/readme/icon-discord.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Appels Discord</b><br>Facultatif. Voyez qui est dans l’appel et qui parle. Coupez le micro ou le casque, ou raccrochez.
+</td>
+</tr>
 </table>
 
 <br>
@@ -151,8 +163,10 @@ Sans installation ? `zack-portable.exe` fonctionne depuis n’importe quel dossi
 
 <h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/know-fr-dark.svg"><img src="assets/readme/know-fr-light.svg" height="46" alt="Bon à savoir"></picture></h2>
 
-- **Vie privée.** Aucune télémétrie. Zack ne va en ligne que si vous cherchez sur le Web, utilisez le téléchargeur, activez les paroles ou le laissez chercher des mises à jour. Pour cela, il demande une fois par jour à GitHub le numéro de la dernière version, sans rien envoyer sur vous ni votre PC. L’option de la touche Windows vérifie une seule chose : a-t-elle été pressée seule. Rien n’est enregistré ; voir [`winkey.rs`](src/sys/winkey.rs). Pour les chiffres sur les icônes, Zack lit quel programme a envoyé une notification, jamais son contenu ; vous pouvez le désactiver.
+- **Vie privée.** Aucune télémétrie. Zack ne va en ligne que si vous cherchez sur le Web, utilisez le téléchargeur, activez les paroles ou les appels Discord, ou le laissez chercher des mises à jour. Pour cela, il demande une fois par heure à GitHub le numéro de la dernière version, sans rien envoyer sur vous ni votre PC. L’option de la touche Windows vérifie une seule chose : a-t-elle été pressée seule. Rien n’est enregistré ; voir [`winkey.rs`](src/sys/winkey.rs). Pour les chiffres sur les icônes, Zack regarde seulement de qui vient une notification ; vous pouvez le désactiver. Les notifications en haut de l’écran sont désactivées au départ. Tant qu’elles sont actives, Zack lit aussi le texte pour l’afficher, sans rien garder ni envoyer.
 - **Les paroles** sont désactivées au départ. Tant qu’elles sont actives, le titre, l’artiste et la durée du morceau en cours sont envoyés à [lrclib.net](https://lrclib.net), une base de paroles libre.
+- **Les notifications en haut de l’écran** viennent de Windows : c’est donc dans Discord ou Claude que vous choisissez ce qui est signalé. Zack ne remplace pas celles que Windows affiche en bas à droite et se tait quand un programme occupe tout l’écran.
+- **Les appels Discord** demandent une petite configuration, une seule fois, car Discord n’ouvre ses commandes vocales qu’aux applications approuvées ou à la vôtre. Le hub vous guide : créez une application gratuite sur le [portail des développeurs](https://discord.com/developers/applications), activez *Public Client* sur sa page OAuth2 et ajoutez le redirect `http://localhost`, puis collez l’Application ID dans Zack. Zack parle avec le programme Discord de votre PC et, pour la connexion et les photos de profil, avec les serveurs de Discord, avec personne d’autre. La clé est stockée chiffrée sur votre PC. Discord ne laisse qu’une application à la fois modifier les réglages vocaux ; un Stream Deck devra donc peut-être attendre.
 - **L’historique du presse-papiers** reste en mémoire et disparaît quand vous quittez Zack. Il laisse de côté ce que les gestionnaires de mots de passe marquent comme secret, et se désactive.
 - **La touche Windows** ouvre toujours le menu Démarrer tant qu’un programme lancé en administrateur est au premier plan.
 - **Les icônes des autres programmes** (près de l’horloge de Windows) restent dans Windows. La petite flèche de Zack les ouvre juste au-dessus.

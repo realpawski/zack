@@ -13,9 +13,14 @@ fn light(p: Page) -> Color {
         Page::List => rgba(0.10, 0.85, 0.45, 1.0),
         Page::Clips => rgba(1.0, 0.58, 0.16, 1.0),
         Page::Files => rgba(0.16, 0.62, 1.0, 1.0),
+        Page::Discord => rgba(0.36, 0.42, 1.0, 1.0),
         Page::More => rgba(0.68, 0.30, 1.0, 1.0),
     }
 }
+
+const RED: Color = rgba(0.93, 0.26, 0.28, 1.0);
+/// Speaking.
+const GREEN: Color = rgba(0.20, 0.86, 0.48, 1.0);
 
 /// "now", "5 min", "2 h"
 fn age(since: Instant) -> String {
@@ -70,6 +75,7 @@ impl Hub {
                 Page::List => self.list(x, g, c),
                 Page::Clips => self.clips(x, g, c),
                 Page::Files => self.files(g, c),
+                Page::Discord => self.discord(x, g, c),
                 Page::More => {}
             }
             self.scrollbar(c);
@@ -86,6 +92,9 @@ impl Hub {
                     c.fill(r, 16.0, white(if on { 0.20 } else { 0.10 }));
                 }
                 c.icon(g, p.icon(), r, 16.0, white(if on { 1.0 } else { 0.66 }));
+                if p == Page::Discord && self.in_call() {
+                    c.dot(r.right() - 9.0, r.y + 8.0, 3.5, if self.call.mute || self.call.deaf { RED } else { GREEN });
+                }
             }
             Hot::Lyrics | Hot::Clear => {
                 let Some((_, label, on)) = self.corner(&x.config) else { return };
@@ -99,6 +108,30 @@ impl Hub {
             Hot::SwitchOn => {
                 c.fill(r, 18.0, white(if hover { 0.86 } else { 0.96 }));
                 c.text(g, t("Switch on"), r, 14.0, 600, INK, Align::Center);
+            }
+            Hot::Connect => {
+                c.fill(r, 18.0, white(if hover { 0.86 } else { 0.96 }));
+                c.text(g, self.connect_label(), r, 14.0, 600, INK, Align::Center);
+            }
+            Hot::Step(i) => {
+                c.fill(r, 16.0, soft(0.12));
+                c.text(g, self.step_label(i), r, 13.0, 600, white(0.95), Align::Center);
+            }
+            Hot::Mic | Hot::Headset | Hot::Leave => {
+                let (icon, on) = match hot {
+                    Hot::Mic if self.call.mute || self.call.deaf => ('\u{EC54}', true),
+                    Hot::Mic => ('\u{E720}', false),
+                    Hot::Headset => ('\u{E95B}', self.call.deaf),
+                    _ => ('\u{E778}', false),
+                };
+                let (x, y) = (r.x + 22.0, r.y + 22.0);
+                let red = rgba(RED.r, RED.g, RED.b, if hover { 0.82 } else { 1.0 });
+                c.dot(x, y, 22.0, if on { red } else { soft(0.13) });
+                c.icon(g, icon, r, 18.0, white(0.98));
+                if hot == Hot::Headset && on {
+                    c.line(g, &[(x - 9.0, y - 9.0), (x + 9.0, y + 9.0)], 4.6, red);
+                    c.line(g, &[(x - 9.0, y - 9.0), (x + 9.0, y + 9.0)], 1.8, white(0.98));
+                }
             }
             Hot::Tool(i) => {
                 c.fill(r, 16.0, soft(0.09));
@@ -360,6 +393,89 @@ impl Hub {
                 c.dot(x.x + 12.0, x.y + 12.0, 11.0, rgba(0.0, 0.0, 0.0, if self.hot == Some(Hot::Remove(i)) { 0.85 } else { 0.55 }));
                 c.icon(g, '\u{E711}', x, 9.0, white(0.95));
             }
+        }
+    }
+}
+
+impl Hub {
+    fn discord(&self, x: &Ctx, g: &Gfx, c: &Canvas) {
+        if !self.known {
+            return self.steps(g, c);
+        }
+        match &self.call.stage {
+            Stage::Absent => self.nothing(g, c, t("Discord is not running")),
+            Stage::Waiting => self.nothing(g, c, t("Say yes in the Discord window")),
+            Stage::Ask => self.question(g, c, t("Discord asks you once whether Zack may do this")),
+            Stage::Trouble(why) => self.question(g, c, &format!("Discord: {why}")),
+            Stage::Ready => self.talk(x, g, c),
+        }
+    }
+    fn question(&self, g: &Gfx, c: &Canvas, s: &str) {
+        c.text(g, s, rect(24.0, TOP, WIDTH - 48.0, 34.0), 15.0, 500, white(0.7), Align::Center);
+    }
+
+    /// What has to be done once before Discord lets Zack in.
+    fn steps(&self, g: &Gfx, c: &Canvas) {
+        let head = if self.wrong {
+            t("That is no application ID. It has 17 to 20 digits.")
+        } else {
+            t("Discord wants to know an app of yours first. It is free.")
+        };
+        let color = if self.wrong { rgba(1.0, 0.55, 0.52, 1.0) } else { white(0.62) };
+        c.text(g, head, rect(26.0, TOP, WIDTH - 52.0, 30.0), 14.0, 500, color, Align::Left);
+        let list = [
+            (t("Create an application"), t("New Application, any name")),
+            (t("Open its page OAuth2"), t("Switch on Public Client, add this address under Redirects")),
+            (t("Copy the application ID"), t("It is on the page General Information")),
+        ];
+        for (i, (name, about)) in list.into_iter().enumerate() {
+            let y = TOP + 36.0 + i as f32 * ROW;
+            c.dot(40.0, y + 20.0, 13.0, white(0.13));
+            c.text(g, &(i + 1).to_string(), rect(27.0, y + 7.0, 26.0, 26.0), 13.0, 600, white(0.95), Align::Center);
+            let w = WIDTH - 66.0 - 24.0 - g.measure(self.step_label(i), 13.0, 600) - 42.0;
+            c.text(g, name, rect(66.0, y + 1.0, w, 21.0), 14.5, 600, white(0.96), Align::Left);
+            c.text(g, about, rect(66.0, y + 21.0, w, 17.0), 12.0, 400, white(0.56), Align::Left);
+        }
+    }
+
+    fn talk(&self, _: &Ctx, g: &Gfx, c: &Canvas) {
+        let inside = self.in_call();
+        let w = WIDTH - 52.0 - if inside { 156.0 } else { 106.0 };
+        let (name, about) = if inside {
+            let n = self.call.people.len();
+            (discord::title(&self.call), if n > 1 { format!("{n} {}", t("people")) } else { t("Nobody else is here").to_owned() })
+        } else {
+            (t("You are not in a call").to_owned(), t("Microphone and headset work all the same").to_owned())
+        };
+        c.text(g, &name, rect(26.0, TOP - 1.0, w, 27.0), BIG, 600, white(1.0), Align::Left);
+        c.text(g, &about, rect(26.0, TOP + 25.0, w, 20.0), 13.5, 400, white(0.6), Align::Left);
+        if !inside {
+            return;
+        }
+        for (n, i) in self.shown().enumerate() {
+            let (Some(p), r) = (self.call.people.get(i), self.place(n)) else { continue };
+            let pic = rect(r.x + (r.w - 50.0) / 2.0, r.y + 5.0, 50.0, 50.0);
+            let quiet = if p.deaf || p.mute { 0.55 } else { 1.0 };
+            if p.speaking {
+                c.ellipse(pic.inset(-4.0), GREEN, Some(2.6));
+            }
+            match self.pictures.get(&p.face) {
+                Some(b) => c.picture(b, pic, 25.0, quiet, true),
+                None => {
+                    c.dot(pic.x + 25.0, pic.y + 25.0, 25.0, white(0.15 * quiet));
+                    let first = p.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                    c.text(g, &first, pic, 21.0, 600, white(0.95 * quiet), Align::Center);
+                }
+            }
+            if p.mute || p.deaf {
+                let (x, y) = (pic.right() - 7.0, pic.bottom() - 7.0);
+                c.dot(x, y, 11.0, rgba(0.09, 0.09, 0.11, 1.0));
+                c.dot(x, y, 9.0, RED);
+                let icon = if p.deaf { '\u{E74F}' } else { '\u{EC54}' };
+                c.icon(g, icon, rect(x - 9.0, y - 9.0, 18.0, 18.0), 9.5, white(1.0));
+            }
+            let a = if p.speaking { 1.0 } else { 0.78 * quiet.max(0.75) };
+            c.text(g, &p.name, rect(r.x, r.y + 60.0, r.w, 20.0), 12.5, 600, white(a), Align::Center);
         }
     }
 }
