@@ -32,7 +32,7 @@ def stage(im, w, h, x=None, y=None):
 
 windows = {}
 for f in glob.glob(os.path.join(sys.argv[1], "*.bgra")):
-    name, w, h = re.match(r"(\w+)-(\d+)x(\d+)", os.path.basename(f)).groups()
+    name, w, h = re.match(r"([\w-]+)-(\d+)x(\d+)", os.path.basename(f)).groups()
     im = Image.frombytes("RGBa", (int(w), int(h)), open(f, "rb").read(), "raw", "BGRa").convert("RGBA")
     windows[name] = im.crop(im.getbbox())
 
@@ -44,6 +44,11 @@ for name, im in windows.items():
         out = stage(im, im.width + 80, high, y=high - im.height - 24)
         peek = windows["windows"]  # over the second app, the one with three windows
         out.alpha_composite(peek, (out.width // 2 - 138 - peek.width // 2, high - im.height - 24 - peek.height + 30))
+    elif name == "recorder-setup":
+        live = windows["recorder-overlay"]  # next to each other, as on the screen
+        out = stage(im, 2200, im.height + 120, x=90)
+        out.alpha_composite(live, (out.width - 90 - live.width, (out.height - live.height) // 2))
+        name = "recorder"
     elif name in ("planner", "search"):
         out = stage(im, max(2000, im.width + 160), im.height + 120)
     elif name in ("downloader", "board"):

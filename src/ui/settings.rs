@@ -3,12 +3,13 @@
 use super::gfx::*;
 use super::{Ctx, Do, Pop, View};
 use crate::config::{BarMode, Config, hotkey, hotkey_name};
+use crate::rec::setup::Setup;
+use crate::rec::ui as rec;
 use crate::text::{Lang, set_lang, t};
 use crate::update::Version;
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub const WIDTH: f32 = 600.0;
-pub const HEIGHT: f32 = 900.0;
+pub const HEIGHT: f32 = 948.0;
 const PAD: f32 = 26.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -24,6 +25,8 @@ enum Hot {
     Notch,
     Clipboard,
     Lyrics,
+    Recorder,
+    RecorderSetup,
     Autostart,
     Updates,
     Rebuild,
@@ -39,6 +42,8 @@ pub struct Settings {
     pub autostart: bool,
     pub installed: bool,
     recording: Option<usize>,
+    /// The shortcut of the recorder, if it could be registered.
+    pub area_key: Option<String>,
     /// This shortcut belongs to another program.
     taken: Option<usize>,
     hot: Option<Hot>,
@@ -48,7 +53,17 @@ const MODES: [BarMode; 3] = [BarMode::Reserve, BarMode::Overlap, BarMode::Hide];
 
 impl Settings {
     pub fn new(pop: Pop, draft: Config, setup: bool) -> Settings {
-        Settings { pop, setup, draft, autostart: true, installed: crate::install::is_installed(), recording: None, taken: None, hot: None }
+        Settings {
+            pop,
+            setup,
+            draft,
+            autostart: true,
+            installed: crate::install::is_installed(),
+            recording: None,
+            area_key: None,
+            taken: None,
+            hot: None,
+        }
     }
 
     /// Shortcuts that could not be registered.
@@ -81,8 +96,13 @@ impl Settings {
         v.push((Hot::Notch, toggle(Self::MORE)));
         v.push((Hot::Clipboard, toggle(Self::MORE + 48.0)));
         v.push((Hot::Lyrics, toggle(Self::MORE + 96.0)));
-        v.push((Hot::Autostart, toggle(Self::MORE + 144.0)));
-        v.push((Hot::Updates, toggle(Self::MORE + 188.0)));
+        v.push((Hot::Recorder, toggle(Self::MORE + 144.0)));
+        if self.draft.recorder && !self.setup {
+            let w = g.measure(t("Set up"), 13.5, 600) + 26.0;
+            v.push((Hot::RecorderSetup, rect(right - 60.0 - w, Self::MORE + 151.0, w, 32.0)));
+        }
+        v.push((Hot::Autostart, toggle(Self::MORE + 192.0)));
+        v.push((Hot::Updates, toggle(Self::MORE + 236.0)));
         let label = if self.setup { t("Install") } else { t("Done") };
         let w = (g.measure(label, 15.0, 600) + 56.0).max(130.0);
         v.push((Hot::Done, rect(right - w, HEIGHT - 66.0, w, 42.0)));
@@ -152,12 +172,10 @@ impl View for Settings {
         if matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5) {
             return Do::Nothing; // waiting for the key that goes with it
         }
-        let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
-        let mods = [(1, VK_MENU), (2, VK_CONTROL), (4, VK_SHIFT), (8, VK_LWIN), (8, VK_RWIN)];
-        let mods = mods.iter().filter(|m| down(m.1)).fold(0, |a, m| a | m.0);
-        let Some(name) = hotkey_name(mods, vk) else { return Do::Nothing };
+        let Some(name) = hotkey_name(super::keys_down(), vk) else { return Do::Nothing };
         let other = if i == 0 { &self.draft.panel_hotkey } else { &self.draft.search_hotkey };
-        if hotkey(other) == hotkey(&name) || !super::hotkey_is_free(&name) {
+        let area = self.draft.recorder.then(|| Setup::load().pick_key);
+        if hotkey(other) == hotkey(&name) || area.is_some_and(|a| hotkey(&a) == hotkey(&name)) || !super::hotkey_is_free(&name) {
             self.taken = Some(i);
             return Do::Paint; // keeps listening for another one
         }
@@ -195,6 +213,11 @@ impl View for Settings {
             Hot::Notch => d.notch = !d.notch,
             Hot::Clipboard => d.clipboard = !d.clipboard,
             Hot::Lyrics => d.lyrics = !d.lyrics,
+            Hot::Recorder => d.recorder = !d.recorder,
+            Hot::RecorderSetup => {
+                rec::open(rec::Ask::Setup);
+                return Do::Nothing;
+            }
             Hot::Autostart => {
                 self.autostart = !self.autostart;
                 if !self.setup {
@@ -254,9 +277,15 @@ impl View for Settings {
         let about = t("Kept in memory only. Leaves out what password managers mark as secret.");
         label(Self::MORE + 48.0, t("Clipboard history"), about, false);
         label(Self::MORE + 96.0, t("Song lyrics"), t("Sends title, artist and length of the song to lrclib.net."), false);
-        label(Self::MORE + 144.0, t("Start with Windows"), "", false);
+        let about = match &self.area_key {
+            _ if !d.recorder || self.setup => t("Camera above, a part of the screen below. Off, it uses nothing.").to_owned(),
+            Some(k) => format!("{}: {}", t("Choose an area"), super::key_name(k)),
+            None => warn.to_owned(),
+        };
+        label(Self::MORE + 144.0, t("Recorder for vertical videos"), &about, false);
+        label(Self::MORE + 192.0, t("Start with Windows"), "", false);
         let about = format!("{} {}", t("Asks before it installs anything. This is version"), Version::own());
-        label(Self::MORE + 188.0, t("Look for updates"), &about, false);
+        label(Self::MORE + 236.0, t("Look for updates"), &about, false);
 
         for (hot, r) in self.spots(g) {
             let hover = self.hot == Some(hot);
@@ -295,6 +324,8 @@ impl View for Settings {
                 Hot::Notch => toggle(d.notch),
                 Hot::Clipboard => toggle(d.clipboard),
                 Hot::Lyrics => toggle(d.lyrics),
+                Hot::Recorder => toggle(d.recorder),
+                Hot::RecorderSetup => chip(false, t("Set up"), false),
                 Hot::Autostart => toggle(self.autostart),
                 Hot::Updates => toggle(d.updates),
                 Hot::Done => {

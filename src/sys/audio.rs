@@ -54,16 +54,18 @@ fn volume_of(flow: EDataFlow) -> Result<(IMMDevice, IAudioEndpointVolume)> {
     }
 }
 
+/// "Headphones" rather than "Headphones (Realtek ...)".
 fn name_of(d: &IMMDevice) -> String {
+    name(d, 2)
+}
+
+/// PKEY_Device_DeviceDesc (2) or the full PKEY_Device_FriendlyName (14).
+fn name(d: &IMMDevice, pid: u32) -> String {
     // SAFETY: the string is freed after copying.
     unsafe {
         d.OpenPropertyStore(STGM_READ)
             .and_then(|s| {
-                s.GetValue(&windows::Win32::Foundation::PROPERTYKEY {
-                    // PKEY_Device_DeviceDesc: "Headphones" rather than "Headphones (Realtek ...)"
-                    fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
-                    pid: 2,
-                })
+                s.GetValue(&windows::Win32::Foundation::PROPERTYKEY { fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid })
             })
             .and_then(|v| PropVariantToStringAlloc(&v))
             .map(|p| {
@@ -148,6 +150,19 @@ pub fn outputs() -> Vec<Device> {
                     Ok(Device { active: id == active, name: name_of(&d), id })
                 })
                 .collect()
+        }
+    };
+    list().unwrap_or_default()
+}
+
+/// All microphones with their full names: two of them are often both called "Microphone".
+pub fn microphones() -> Vec<crate::rec::camera::Device> {
+    let list = || -> Result<Vec<_>> {
+        // SAFETY: plain COM calls.
+        unsafe {
+            let all = devices()?.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+            let named = |d: IMMDevice| crate::rec::camera::Device { id: id_of(&d), name: name(&d, 14) };
+            Ok((0..all.GetCount()?).filter_map(|i| all.Item(i).ok()).map(named).collect())
         }
     };
     list().unwrap_or_default()

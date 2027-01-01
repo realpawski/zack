@@ -4,7 +4,7 @@
 
 <p align="center"><a href="../../releases/latest"><img src="assets/readme/button-en.svg" height="56" alt="Download for Windows"></a></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-en-dark.svg"><img src="assets/readme/numbers-en-light.svg" width="900" alt="typical search: 5 ms; CPU while idle: 0 %; the whole program: 1.3 MB; files on the test PC: 5.9 M"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-en-dark.svg"><img src="assets/readme/numbers-en-light.svg" width="900" alt="typical search: 5 ms; CPU while idle: 0 %; the whole program: 1.9 MB; files on the test PC: 5.9 M"></picture></p>
 
 <br>
 
@@ -92,6 +92,21 @@ Touch the top middle of the screen, or open it from the taskbar. Typing the name
 
 <br>
 
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/recorder-en-dark.svg"><img src="assets/readme/recorder-en-light.svg" height="46" alt="A recorder for reels"></picture></h2>
+
+Optional. Your camera above, a part of the screen below: the preview shows the finished video, 1080 × 1920, ready for TikTok, Reels and Shorts.
+
+<p align="center"><img src="assets/recorder.webp" width="820" alt="Recorder with a camera above and a game below, next to its settings with four overlays"></p>
+
+- <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> and drag over what belongs in the video. <kbd>F9</kbd> starts and stops. You can change both.
+- Lay pictures, GIFs and videos on top, also see-through ones. Drag them around in the preview, turn the mouse wheel to resize them. Animations begin with the recording.
+- Records the sound of that one program or of the whole PC, and your microphone. Each has its own volume.
+- Up to 60 pictures per second in high quality, encoded by the graphics card. The preview itself never shows up in the video.
+- Saves to your folder, or asks every time.
+- Off until you switch it on in the settings. It runs as a program of its own, so it uses nothing while it is closed.
+
+<br>
+
 <h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/tools-en-dark.svg"><img src="assets/readme/tools-en-light.svg" height="46" alt="Three more tools"></picture></h2>
 
 <table>
@@ -165,6 +180,7 @@ Measure your own: `cargo run --release --example bench -- C:\some\empty\folder`
 - **The Windows key** still opens the start menu while a program that runs as administrator is in front.
 - **Icons of other programs** (next to the Windows clock) stay with Windows. The small arrow in Zack's bar opens them right above it.
 - **The downloader** needs [yt-dlp](https://github.com/yt-dlp/yt-dlp), which is not included; a button installs it with winget. Only download what you are allowed to.
+- **The recorder** switches on camera and microphone only while its window is open, and everything stays on your PC. See-through WebM videos, GIFs, PNG and WebP work right away; for others, such as ProRes 4444, it needs [ffmpeg](https://ffmpeg.org), which is not included. Record and share only what you are allowed to.
 - Search covers names, not the text inside files. `C:\Windows\WinSxS` and the recycle bin are left out on purpose.
 - Drives other than NTFS (exFAT, FAT32) are rescanned at every start. Network and USB drives are not indexed.
 - The windows are custom-drawn and do not work with screen readers yet. Help is welcome.

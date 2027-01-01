@@ -4,7 +4,7 @@
 
 <p align="center"><a href="../../releases/latest"><img src="assets/readme/button-fr.svg" height="56" alt="Télécharger pour Windows"></a></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-fr-dark.svg"><img src="assets/readme/numbers-fr-light.svg" width="900" alt="recherche typique: 5 ms; CPU au repos: 0 %; le programme entier: 1,3 MB; fichiers sur le PC de test: 5,9 M"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-fr-dark.svg"><img src="assets/readme/numbers-fr-light.svg" width="900" alt="recherche typique: 5 ms; CPU au repos: 0 %; le programme entier: 1,9 MB; fichiers sur le PC de test: 5,9 M"></picture></p>
 
 <br>
 
@@ -92,6 +92,21 @@ Touchez le milieu du bord supérieur de l’écran ou ouvrez-le depuis la barre.
 
 <br>
 
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/recorder-fr-dark.svg"><img src="assets/readme/recorder-fr-light.svg" height="46" alt="Un enregistreur pour reels"></picture></h2>
+
+Facultatif. Votre caméra en haut, une partie de l’écran en bas : l’aperçu montre la vidéo finie en 1080 × 1920, prête pour TikTok, Reels et Shorts.
+
+<p align="center"><img src="assets/recorder.webp" width="820" alt="Enregistreur avec la caméra en haut et un jeu en bas, à côté de ses réglages avec quatre superpositions"></p>
+
+- <kbd>Alt</kbd> + <kbd>Maj</kbd> + <kbd>S</kbd>, puis tracez un cadre autour de ce qui doit être dans la vidéo. <kbd>F9</kbd> démarre et arrête. Les deux se changent.
+- Superposez images, GIF et vidéos, même transparents. Glissez-les dans l’aperçu, tournez la molette pour changer leur taille. Les animations commencent avec l’enregistrement.
+- Enregistre le son de ce programme ou de tout le PC, ainsi que votre micro. Chacun a son propre volume.
+- Jusqu’à 60 images par seconde en haute qualité, encodées par la carte graphique. L’aperçu lui-même n’apparaît jamais dans la vidéo.
+- Enregistre dans votre dossier ou demande à chaque fois.
+- Désactivé tant que vous ne l’activez pas dans les paramètres. C’est un programme à part, qui ne consomme rien quand il est fermé.
+
+<br>
+
 <h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/tools-fr-dark.svg"><img src="assets/readme/tools-fr-light.svg" height="46" alt="Trois outils de plus"></picture></h2>
 
 <table>
@@ -141,6 +156,7 @@ Sans installation ? `zack-portable.exe` fonctionne depuis n’importe quel dossi
 - **La touche Windows** ouvre toujours le menu Démarrer tant qu’un programme lancé en administrateur est au premier plan.
 - **Les icônes des autres programmes** (près de l’horloge de Windows) restent dans Windows. La petite flèche de Zack les ouvre juste au-dessus.
 - **Le téléchargeur** a besoin de [yt-dlp](https://github.com/yt-dlp/yt-dlp), non inclus ; un bouton l’installe avec winget. Ne téléchargez que ce que vous avez le droit de télécharger.
+- **L’enregistreur** n’allume la caméra et le micro que lorsque sa fenêtre est ouverte, et tout reste sur votre PC. Les vidéos WebM transparentes, GIF, PNG et WebP marchent tout de suite ; pour d’autres, comme le ProRes 4444, il faut [ffmpeg](https://ffmpeg.org), non inclus. N’enregistrez et ne partagez que ce que vous avez le droit d’utiliser.
 - La recherche porte sur les noms, pas sur le contenu. Les lecteurs réseau et USB ne sont pas indexés.
 - Les fenêtres ne fonctionnent pas encore avec les lecteurs d’écran. Toute aide est bienvenue.
 

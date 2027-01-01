@@ -1,6 +1,7 @@
 //! Installing means: copy one file into the user's own program folder. No admin rights needed.
 
 use crate::config;
+use crate::rec::ui as rec;
 use crate::sys::{RUN, autostart, registry, set_autostart, shell, taskbar};
 use crate::text::{set_lang, t, wide};
 use crate::ui::{self, MAIN_CLASS, MSG_COMMAND, Start};
@@ -45,14 +46,19 @@ pub fn tell_running(cmd: usize) -> bool {
     }
 }
 
+/// Two commands from the recorder: it is listening for a new shortcut, and it is done.
+pub const KEYS_OFF: usize = 5;
+pub const KEYS_ON: usize = 4;
+
 /// Returns whether a copy was running.
 fn stop_running() -> bool {
     let running = tell_running(2);
-    if running {
-        for _ in 0..50 {
+    // A recording that is still running is finished and kept.
+    if rec::tell(rec::Ask::Quit) || running {
+        for _ in 0..100 {
             std::thread::sleep(Duration::from_millis(100));
             // SAFETY: plain window lookup.
-            if unsafe { FindWindowW(MAIN_CLASS, None) }.is_err() {
+            if unsafe { FindWindowW(MAIN_CLASS, None).is_err() && FindWindowW(rec::CLASS, None).is_err() } {
                 break;
             }
         }
@@ -157,6 +163,7 @@ pub fn uninstall(silent: bool) -> io::Result<()> {
     }
     let _ = std::fs::remove_dir(&data);
     let _ = std::fs::remove_file(config::file());
+    let _ = std::fs::remove_file(config::user_dir().join(crate::rec::setup::FILE));
     if let Some(d) = config::file().parent() {
         let _ = std::fs::remove_dir(d);
     }

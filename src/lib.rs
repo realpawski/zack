@@ -8,6 +8,7 @@ pub mod http;
 pub mod index;
 pub mod install;
 pub mod lyrics;
+pub mod rec;
 pub mod sys;
 pub mod text;
 pub mod ui;

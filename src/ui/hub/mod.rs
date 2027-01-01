@@ -59,7 +59,8 @@ impl Page {
 }
 
 /// Behind "more".
-const TOOLS: [Which; 6] = [Which::Planner, Which::Loader, Which::Board, Which::Search, Which::Panel, Which::Settings];
+/// The last one only if the user wants the recorder.
+const TOOLS: [Which; 7] = [Which::Planner, Which::Loader, Which::Board, Which::Search, Which::Panel, Which::Settings, Which::Recorder];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hot {
@@ -101,6 +102,7 @@ pub struct Hub {
     pub page: Page,
     /// Opened by touching the edge: closes when the mouse leaves, and never takes the focus.
     pub hovering: bool,
+    recorder: bool,
     state: State,
     art: Option<(usize, ID2D1Bitmap)>,
     /// The colour of the cover.
@@ -131,6 +133,7 @@ impl Hub {
             pop,
             page: Page::Music,
             hovering: false,
+            recorder: false,
             state: State::default(),
             art: None,
             tint: None,
@@ -157,6 +160,7 @@ impl Hub {
 
     /// Gets what the current page needs.
     pub fn refresh(&mut self, c: &Ctx) {
+        self.recorder = c.config.recorder;
         self.wordy = c.config.lyrics && self.state.media.is_some();
         match self.page {
             Page::Music if c.config.lyrics => self.want_lyrics(),
@@ -404,9 +408,12 @@ impl Hub {
             }
             Page::More => {
                 let w = (WIDTH - 48.0 - 2.0 * GAP) / 3.0;
-                for i in 0..TOOLS.len() {
+                for i in 0..TOOLS.len() - !self.recorder as usize {
                     let (col, row) = ((i % 3) as f32, (i / 3) as f32);
-                    v.push((Hot::Tool(i), rect(24.0 + col * (w + GAP), TOP + 2.0 + row * 58.0, w, 50.0)));
+                    v.push((
+                        Hot::Tool(i),
+                        rect(24.0 + col * (w + GAP), TOP + 2.0 + row * 58.0, if i == 6 { WIDTH - 48.0 } else { w }, 50.0),
+                    ));
                 }
             }
         }
@@ -461,7 +468,7 @@ impl View for Hub {
             Page::Clips if self.off => EMPTY + 20.0,
             Page::Files if n > TILES => TILE.y + 2.0 * TILE.h + 18.0,
             Page::Files => TILE.y + TILE.h + 16.0,
-            Page::More => TOP + 126.0,
+            Page::More => TOP + if self.recorder { 184.0 } else { 126.0 },
             _ => EMPTY,
         }
     }

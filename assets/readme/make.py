@@ -21,7 +21,7 @@ WORDS = {
         about="A file search, a taskbar and a small hub for Windows",
         numbers=("typical search", "CPU while idle", "the whole program", "files on the test PC"),
         decimal=".", get="Download for Windows",
-        heads=dict(search="Search *as you type*", bar="A taskbar *of its own*", hub="The hub *up top*", tools="Three more *tools*",
+        heads=dict(search="Search *as you type*", bar="A taskbar *of its own*", hub="The hub *up top*", recorder="A recorder *for reels*", tools="Three more *tools*",
                    get="Get *Zack*", fast="Why it is *fast*", know="Good *to know*", build="Build it *yourself*"),
     ),
     "de": dict(
@@ -29,7 +29,7 @@ WORDS = {
         about="Dateisuche, Taskleiste und ein kleiner Hub für Windows",
         numbers=("typische Suche", "CPU im Leerlauf", "das ganze Programm", "Dateien auf dem Test-PC"),
         decimal=",", get="Für Windows laden",
-        heads=dict(search="Suchen *beim Tippen*", bar="Eine *eigene* Taskleiste", hub="Der Hub *oben am Rand*", tools="Drei weitere *Werkzeuge*",
+        heads=dict(search="Suchen *beim Tippen*", bar="Eine *eigene* Taskleiste", hub="Der Hub *oben am Rand*", recorder="Ein Rekorder *für Reels*", tools="Drei weitere *Werkzeuge*",
                    get="Zack *holen*", know="Gut *zu wissen*"),
     ),
     "es": dict(
@@ -37,7 +37,7 @@ WORDS = {
         about="Un buscador, una barra de tareas y un pequeño hub para Windows",
         numbers=("búsqueda típica", "CPU en reposo", "todo el programa", "archivos en el PC de prueba"),
         decimal=",", get="Descargar para Windows",
-        heads=dict(search="Busca *mientras escribes*", bar="Una barra *propia*", hub="El hub *de arriba*", tools="Tres herramientas *más*",
+        heads=dict(search="Busca *mientras escribes*", bar="Una barra *propia*", hub="El hub *de arriba*", recorder="Una grabadora *para reels*", tools="Tres herramientas *más*",
                    get="Consigue *Zack*", know="Conviene *saber*"),
     ),
     "fr": dict(
@@ -45,7 +45,7 @@ WORDS = {
         about="Une recherche, une barre des tâches et un petit hub pour Windows",
         numbers=("recherche typique", "CPU au repos", "le programme entier", "fichiers sur le PC de test"),
         decimal=",", get="Télécharger pour Windows",
-        heads=dict(search="Cherchez *en tapant*", bar="Une barre *bien à elle*", hub="Le hub *tout en haut*", tools="Trois outils *de plus*",
+        heads=dict(search="Cherchez *en tapant*", bar="Une barre *bien à elle*", hub="Le hub *tout en haut*", recorder="Un enregistreur *pour reels*", tools="Trois outils *de plus*",
                    get="Installer *Zack*", know="Bon *à savoir*"),
     ),
 }
@@ -70,6 +70,7 @@ ICONS = {
     "search": "...####.... ..#....#... .#......#.. .#......#.. .#......#.. .#......#.. ..#....#... ...####.#.. .........#. ..........# ...........",
     "bar": "########### #.........# #.........# #.........# #.........# #.........# #.........# ########### ........... ##.#####.## ##.#####.##",
     "hub": "########### .#.......#. .#.#.#.#.#. .#.......#. .#.......#. .#.......#. ..#######.. ........... ........... ........... ...........",
+    "recorder": "..#######.. ..#.....#.. ..#.###.#.. ..#.###.#.. ..#.###.#.. ..#.....#.. ..#######.. ..#.....#.. ..#.....#.. ..#######.. ...........",
     "tools": "####...#### #..#...#..# #..#...#..# ####...#### ........... ........... ........... ####.....#. #..#....### #..#.....#. ####.......",
     "get": ".....#..... .....#..... .....#..... .....#..... .#...#...#. ..#..#..#.. ...#.#.#... ....###.... .....#..... ........... .#########.",
     "fast": ".......##.. ......##... .....##.... ....##..... ...#######. .......##.. ......##... .....##.... ....##..... ...##...... ...........",
@@ -167,7 +168,7 @@ def numbers(t, lang, theme):
     ink, quiet, off, colors = THEMES[theme]
     words, pitch, w = WORDS[lang], 9, 1200
     body = f'<defs>{gradient("g", colors, 12, 12 + 7 * pitch)}</defs>'
-    for i, (value, unit) in enumerate([("5", "ms"), ("0", "%"), ("1.3", "MB"), ("5.9", {"en": "million", "de": "Mio.", "es": "millones", "fr": "millions"}[lang])]):
+    for i, (value, unit) in enumerate([("5", "ms"), ("0", "%"), ("1.9", "MB"), ("5.9", {"en": "million", "de": "Mio.", "es": "millones", "fr": "millions"}[lang])]):
         value = value.replace(".", words["decimal"])
         glyphs = [SMALL[c].split() for c in value]
         long = sum((len(g[0]) + 1) * pitch for g in glyphs) - pitch

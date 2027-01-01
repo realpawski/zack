@@ -64,6 +64,7 @@ pub struct Results {
     pub took: Duration,
 }
 
+#[derive(Clone)]
 pub struct Image {
     pub width: u32,
     pub height: u32,
@@ -104,12 +105,14 @@ pub struct Engine {
     poke: (Mutex<bool>, Condvar),
     scanning: RwLock<Option<Arc<scan::Progress>>>,
     pub entries: AtomicU32,
+    /// Whether the recorder can be found.
+    pub recorder: AtomicBool,
 }
 
 pub const MAX_ROWS: usize = 60;
 
 /// Zack's own windows can be found like any app, in the language of the user or in English.
-fn tools() -> [(&'static str, &'static str, Which); 11] {
+fn tools() -> [(&'static str, &'static str, Which); 12] {
     [
         ("Quick settings", t("Quick settings"), Which::Panel),
         ("Music", t("Music"), Which::Page(Page::Music)),
@@ -121,6 +124,7 @@ fn tools() -> [(&'static str, &'static str, Which); 11] {
         ("Week planner", t("Week planner"), Which::Planner),
         ("Downloader", t("Downloader"), Which::Loader),
         ("Board", t("Board"), Which::Board),
+        ("Recorder", t("Recorder"), Which::Recorder),
         ("Settings", t("Settings"), Which::Settings),
     ]
 }
@@ -150,6 +154,7 @@ impl Engine {
             poke: (Mutex::new(false), Condvar::new()),
             scanning: RwLock::new(None),
             entries: AtomicU32::new(0),
+            recorder: AtomicBool::new(false),
         }
     }
 
@@ -379,7 +384,8 @@ impl Engine {
         if terms.is_empty() {
             return Default::default();
         }
-        let tools = tools().into_iter().filter(|x| {
+        let recorder = self.recorder.load(Relaxed);
+        let tools = tools().into_iter().filter(|x| recorder || x.2 != Which::Recorder).filter(|x| {
             let mut name = Vec::new();
             fold_into(x.1, &mut name);
             name.push(b' ');

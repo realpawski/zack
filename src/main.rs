@@ -5,7 +5,7 @@ use windows::Win32::System::Threading::CreateMutexW;
 use windows::core::w;
 use zack::sys::taskbar;
 use zack::ui::Start;
-use zack::{config, install, text, ui};
+use zack::{config, install, rec, text, ui};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -17,6 +17,13 @@ fn main() {
         text::set_lang(c.lang);
     }
 
+    if has("--recorder") {
+        let ask = if has("setup") { rec::ui::Ask::Setup } else { rec::ui::Ask::Area };
+        if let Err(e) = rec::ui::run(ask) {
+            install::report(&e);
+        }
+        return;
+    }
     if has("--uninstall") {
         if let Err(e) = install::uninstall(has("--silent")) {
             install::report(&e);
@@ -34,8 +41,10 @@ fn main() {
         return;
     }
 
+    // A test version may run next to the installed one.
+    let name = if cfg!(debug_assertions) { w!("Local\\ZackTestIsRunning") } else { w!("Local\\ZackIsRunning") };
     // SAFETY: the mutex lives until the process ends.
-    let running = unsafe { CreateMutexW(None, false, w!("Local\\ZackIsRunning")).is_ok() && GetLastError() == ERROR_ALREADY_EXISTS };
+    let running = unsafe { CreateMutexW(None, false, name).is_ok() && GetLastError() == ERROR_ALREADY_EXISTS };
     if running {
         install::tell_running(if has("--settings") { 3 } else { has("--panel") as usize });
         return;

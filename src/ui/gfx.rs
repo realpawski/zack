@@ -428,6 +428,15 @@ impl Canvas {
         }
     }
 
+    /// Like `begin`, but keeps what is already there.
+    pub fn begin_over(&self, top: f32) {
+        // SAFETY: as above.
+        unsafe {
+            self.rt.BeginDraw();
+            self.rt.SetTransform(&Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: self.margin, m32: self.margin + top });
+        }
+    }
+
     pub fn finish(&self) {
         // SAFETY: closes `begin`.
         unsafe {

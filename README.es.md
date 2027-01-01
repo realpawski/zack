@@ -4,7 +4,7 @@
 
 <p align="center"><a href="../../releases/latest"><img src="assets/readme/button-es.svg" height="56" alt="Descargar para Windows"></a></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-es-dark.svg"><img src="assets/readme/numbers-es-light.svg" width="900" alt="búsqueda típica: 5 ms; CPU en reposo: 0 %; todo el programa: 1,3 MB; archivos en el PC de prueba: 5,9 M"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-es-dark.svg"><img src="assets/readme/numbers-es-light.svg" width="900" alt="búsqueda típica: 5 ms; CPU en reposo: 0 %; todo el programa: 1,9 MB; archivos en el PC de prueba: 5,9 M"></picture></p>
 
 <br>
 
@@ -92,6 +92,21 @@ Toca el centro del borde superior de la pantalla o ábrelo desde la barra. Tambi
 
 <br>
 
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/recorder-es-dark.svg"><img src="assets/readme/recorder-es-light.svg" height="46" alt="Una grabadora para reels"></picture></h2>
+
+Opcional. Tu cámara arriba, una parte de la pantalla abajo: la vista previa muestra el vídeo terminado, 1080 × 1920, listo para TikTok, Reels y Shorts.
+
+<p align="center"><img src="assets/recorder.webp" width="820" alt="Grabadora con la cámara arriba y un juego abajo, junto a sus ajustes con cuatro superposiciones"></p>
+
+- <kbd>Alt</kbd> + <kbd>Mayús</kbd> + <kbd>S</kbd> y arrastra sobre lo que debe salir en el vídeo. <kbd>F9</kbd> empieza y termina. Puedes cambiar ambos.
+- Pon encima imágenes, GIF y vídeos, también transparentes. Arrástralos en la vista previa y gira la rueda del ratón para cambiar su tamaño. Las animaciones empiezan con la grabación.
+- Graba el sonido de ese programa o de todo el PC, y tu micrófono. Cada uno con su propio volumen.
+- Hasta 60 imágenes por segundo en alta calidad, codificadas por la tarjeta gráfica. La vista previa nunca aparece en el vídeo.
+- Guarda en tu carpeta o pregunta cada vez.
+- Desactivada hasta que la enciendas en los ajustes. Es un programa aparte y no consume nada mientras está cerrada.
+
+<br>
+
 <h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/tools-es-dark.svg"><img src="assets/readme/tools-es-light.svg" height="46" alt="Tres herramientas más"></picture></h2>
 
 <table>
@@ -141,6 +156,7 @@ El programa aún no está firmado, así que Windows SmartScreen puede avisar: *M
 - **La tecla Windows** sigue abriendo el menú Inicio mientras haya delante un programa ejecutado como administrador.
 - **Los iconos de otros programas** (junto al reloj de Windows) siguen en Windows. La flecha pequeña de Zack los abre justo encima.
 - **Las descargas** necesitan [yt-dlp](https://github.com/yt-dlp/yt-dlp), que no está incluido; un botón lo instala con winget. Descarga solo lo que tengas permitido.
+- **La grabadora** solo enciende la cámara y el micrófono mientras su ventana está abierta, y todo se queda en tu PC. Los vídeos WebM transparentes, GIF, PNG y WebP funcionan sin más; para otros, como ProRes 4444, necesita [ffmpeg](https://ffmpeg.org), que no está incluido. Graba y comparte solo lo que tengas permitido.
 - La búsqueda mira los nombres, no el contenido. Las unidades de red y USB no se indexan.
 - Las ventanas aún no funcionan con lectores de pantalla. Se agradece la ayuda.
 

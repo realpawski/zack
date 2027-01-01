@@ -39,6 +39,46 @@ fn clips() -> Vec<Content> {
     ]
 }
 
+/// Something see-through that can lie on a recording: a ring, a star or a bar.
+fn sticker(kind: u32) -> Image {
+    const N: u32 = 240;
+    let px = (0..N * N).flat_map(|i| {
+        let (x, y) = ((i % N) as f32 / 120.0 - 1.0, (i / N) as f32 / 120.0 - 1.0);
+        let (r, a) = (x.hypot(y), y.atan2(x));
+        let (inside, c) = match kind {
+            0 => (0.14 - (r - 0.8).abs(), [1.0, 0.72, 0.45]),
+            1 => (0.72 + 0.2 * (a * 5.0 + std::f32::consts::PI).sin() - r, [0.25, 0.8, 1.0]),
+            _ => (0.3 - ((x.abs() - 0.62).max(0.0)).hypot(y), [0.45, 0.35, 1.0]),
+        };
+        let k = (inside * 60.0).clamp(0.0, 1.0);
+        c.map(|v: f32| (v * k * 255.0) as u8).into_iter().chain([(k * 255.0) as u8])
+    });
+    Image { width: N, height: N, pixels: px.collect() }
+}
+
+/// What the recorder makes of a camera above, a program below and a star on the seam.
+fn vertical() -> Image {
+    const W: u32 = 486;
+    const H: u32 = 864;
+    let (a, b) = (art(3), art(8));
+    let px = (0..W * H).flat_map(|i| {
+        let (x, y) = (i % W, i / W);
+        let (from, x, y) = if y < 590 { (&a, x * 199 / W + 20, y * 239 / 590) } else { (&b, x * 239 / W, (y - 590) * 134 / 274 + 60) };
+        let at = ((y * 240 + x) * 4) as usize;
+        from.pixels[at..at + 4].to_vec()
+    });
+    let mut i = Image { width: W, height: H, pixels: px.collect() };
+    let star = sticker(1);
+    for y in 0..150 {
+        for x in 0..150 {
+            let from = &star.pixels[((y * 240 / 150 * 240 + x * 240 / 150) * 4) as usize..][..4];
+            let to = &mut i.pixels[(((y + 515) * W + x + 300) * 4) as usize..][..4];
+            (0..3).for_each(|c| to[c] = from[c] + (to[c] as u32 * (255 - from[3] as u32) / 255) as u8);
+        }
+    }
+    i
+}
+
 /// `wallpaper` returns BGR for a position between 0 and 1.
 pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<Shot>> {
     let gfx = Gfx::new()?;
@@ -134,6 +174,9 @@ pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<
     views.settings.installed = true;
     views.settings.draft.lyrics = false; // as it comes
     take("settings", &mut views.settings);
+    views.settings.draft.recorder = true;
+    views.settings.area_key = Some(Setup::default().pick_key);
+    take("settings-recorder", &mut views.settings);
     views.news.demo("0.3.0");
     take("update", &mut views.news);
 
@@ -187,6 +230,63 @@ pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<
 
     views.peek.demo(&["Pictures", "Floor plans", "Room ideas"], &art(98), &[art(4), art(11), art(9)]);
     take("windows", &mut views.peek);
+
+    // The recorder, which is not one of the windows above because it is a program of its own.
+    {
+        use crate::rec::camera::{Device, Seen};
+        use crate::rec::layer::{GRID, Look, Why};
+        use crate::rec::session::Status;
+        use crate::rec::setup::Over;
+        use crate::rec::ui::{form, live};
+        let pop = |w, h| -> Result<Pop> {
+            let mut p = Pop::new(none, w, h, Place::Middle);
+            p.canvas = Some(canvas(&ctx.gfx, w, h, MARGIN)?);
+            Ok(p)
+        };
+        let mut s = Setup { done: true, ..Default::default() };
+        let status = Status { camera: Seen::On(1920, 1080, 60), ..Default::default() };
+        let mut l = live::Live::new(pop(live::WIDTH, live::HEIGHT)?);
+        l.draw(&ctx.gfx, &s, true);
+        out.push(shot("recorder-empty", l.pop.canvas.as_ref().unwrap()));
+        (l.chosen, l.program, l.status, l.levels) = (true, "Games".into(), status.clone(), [0.3, 0.12]);
+        l.show_picture(&vertical());
+        l.draw(&ctx.gfx, &s, true);
+        out.push(shot("recorder", l.pop.canvas.as_ref().unwrap()));
+        l.started = Instant::now().checked_sub(Duration::from_secs(83));
+        l.hot = Some(live::Hot::Record);
+        l.draw(&ctx.gfx, &s, true);
+        out.push(shot("recorder-running", l.pop.canvas.as_ref().unwrap()));
+        // Moving the star while the setup is open.
+        let file = |n: &str| format!("C:\\{n}");
+        let star = Over { file: file("star.webm"), on: true, x: 833.0, y: 1311.0, w: 333.0 };
+        s.over = vec![star];
+        l.status.looks = vec![Look { file: file("star.webm"), size: (240, 240), grid: [u32::MAX; GRID], failed: None }];
+        (l.started, l.editing, l.hot) = (None, true, Some(live::Hot::Over(0)));
+        l.draw(&ctx.gfx, &s, true);
+        out.push(shot("recorder-overlay", l.pop.canvas.as_ref().unwrap()));
+        (l.editing, l.hot) = (false, None);
+        l.note = Some(live::Note::Saved("C:\\Videos\\Zack 2027-01-01 18-30-12.mp4".into()));
+        l.draw(&ctx.gfx, &s, true);
+        out.push(shot("recorder-done", l.pop.canvas.as_ref().unwrap()));
+        let mut f = form::Form::new(pop(form::WIDTH, form::HEIGHT)?);
+        f.cameras = vec![Device { id: "a".into(), name: "Desk camera".into() }];
+        (f.status, f.levels, s.camera) = (status, l.levels, "a".into());
+        s.over.clear();
+        f.draw(&ctx.gfx, &s);
+        out.push(shot("recorder-setup-empty", f.pop.canvas.as_ref().unwrap()));
+        for (i, n) in ["ring.png", "star.webm", "bar.gif", "photo.jpg"].into_iter().enumerate() {
+            s.over.push(Over { file: file(n), on: i != 2, x: 0.0, y: 0.0, w: 100.0 });
+            f.thumbs.push((file(n), Ok(if i < 3 { sticker(i as u32) } else { art(5) })));
+        }
+        f.draw(&ctx.gfx, &s);
+        out.push(shot("recorder-setup", f.pop.canvas.as_ref().unwrap()));
+        s.over.extend((0..4).map(|_| Over { file: file("gone.mov"), on: true, x: 0.0, y: 0.0, w: 100.0 }));
+        f.thumbs.push((file("gone.mov"), Err(Why::Missing)));
+        let r = f.place_of(&ctx.gfx, &s, form::Hot::Over(6));
+        f.on_move(&ctx.gfx, &mut s, r.x + 9.0, r.y + 20.0);
+        f.draw(&ctx.gfx, &s);
+        out.push(shot("recorder-setup-full", f.pop.canvas.as_ref().unwrap()));
+    }
 
     let c = canvas(&ctx.gfx, 1440.0, bar::STRIP + 6.0, 0.0)?;
     let mut c = c;

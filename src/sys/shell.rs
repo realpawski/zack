@@ -20,6 +20,14 @@ pub fn init_com() {
     }
 }
 
+/// For threads that have no windows and only wait for devices.
+pub fn init_mta() {
+    // SAFETY: as above.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+}
+
 /// Hands memory we do not need right now back to Windows. The index stays in the file cache.
 pub fn release_memory() {
     // SAFETY: (-1, -1) is the documented way to trim the own working set.
@@ -208,6 +216,12 @@ pub fn paste_files(hwnd: HWND) -> Vec<String> {
 pub fn downloads() -> std::path::PathBuf {
     // SAFETY: the returned string is freed by `take`.
     unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).map(|p| take(p).into()) }
+        .unwrap_or_else(|_| std::env::temp_dir())
+}
+
+pub fn videos() -> std::path::PathBuf {
+    // SAFETY: as above.
+    unsafe { SHGetKnownFolderPath(&FOLDERID_Videos, KF_FLAG_DEFAULT, None).map(|p| take(p).into()) }
         .unwrap_or_else(|_| std::env::temp_dir())
 }
 

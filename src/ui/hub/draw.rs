@@ -109,6 +109,7 @@ impl Hub {
                     Which::Board => t("Board"),
                     Which::Search => t("Search"),
                     Which::Panel => t("Quick settings"),
+                    Which::Recorder => t("Recorder"),
                     _ => t("Settings"),
                 };
                 c.icon(g, w.icon(), rect(r.x + 10.0, r.y, 30.0, r.h), 17.0, white(0.92));

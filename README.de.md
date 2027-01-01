@@ -4,7 +4,7 @@
 
 <p align="center"><a href="../../releases/latest"><img src="assets/readme/button-de.svg" height="56" alt="Für Windows laden"></a></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-de-dark.svg"><img src="assets/readme/numbers-de-light.svg" width="900" alt="typische Suche: 5 ms; CPU im Leerlauf: 0 %; das ganze Programm: 1,3 MB; Dateien auf dem Test-PC: 5,9 M"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-de-dark.svg"><img src="assets/readme/numbers-de-light.svg" width="900" alt="typische Suche: 5 ms; CPU im Leerlauf: 0 %; das ganze Programm: 1,9 MB; Dateien auf dem Test-PC: 5,9 M"></picture></p>
 
 <br>
 
@@ -92,6 +92,21 @@ Berühre oben die Mitte des Bildschirms oder öffne ihn über die Taskleiste. Du
 
 <br>
 
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/recorder-de-dark.svg"><img src="assets/readme/recorder-de-light.svg" height="46" alt="Ein Rekorder für Reels"></picture></h2>
+
+Wenn du willst. Oben deine Kamera, unten ein Teil des Bildschirms: Die Vorschau zeigt das fertige Video in 1080 × 1920, bereit für TikTok, Reels und Shorts.
+
+<p align="center"><img src="assets/recorder.webp" width="820" alt="Rekorder mit Kamera oben und Spiel unten, daneben die Einrichtung mit vier Overlays"></p>
+
+- <kbd>Alt</kbd> + <kbd>Umschalt</kbd> + <kbd>S</kbd> und über das ziehen, was ins Video soll. <kbd>F9</kbd> startet und stoppt. Beides kannst du ändern.
+- Leg Bilder, GIFs und Videos darüber, auch transparente. In der Vorschau ziehst du sie an ihren Platz, mit dem Mausrad änderst du die Größe. Animationen beginnen mit der Aufnahme.
+- Nimmt den Ton genau dieses Programms oder des ganzen PCs auf, dazu dein Mikrofon. Jedes hat seine eigene Lautstärke.
+- Bis zu 60 Bilder pro Sekunde in hoher Qualität, kodiert von der Grafikkarte. Die Vorschau selbst ist nie im Video zu sehen.
+- Speichert in deinen Ordner oder fragt jedes Mal.
+- Aus, bis du ihn in den Einstellungen einschaltest. Er läuft als eigenes Programm und verbraucht nichts, solange er zu ist.
+
+<br>
+
 <h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/tools-de-dark.svg"><img src="assets/readme/tools-de-light.svg" height="46" alt="Drei weitere Werkzeuge"></picture></h2>
 
 <table>
@@ -141,6 +156,7 @@ Lieber ohne Installation? `zack-portable.exe` läuft von überall. Braucht Windo
 - **Die Windows-Taste** öffnet weiter das Startmenü, solange ein Programm mit Adminrechten vorne ist.
 - **Symbole anderer Programme** (neben der Windows-Uhr) bleiben bei Windows. Der kleine Pfeil in Zacks Leiste öffnet sie direkt darüber.
 - **Der Downloader** braucht [yt-dlp](https://github.com/yt-dlp/yt-dlp), das nicht enthalten ist; ein Knopf installiert es mit winget. Lade nur, was du laden darfst.
+- **Der Rekorder** schaltet Kamera und Mikrofon nur ein, solange sein Fenster offen ist, und alles bleibt auf deinem PC. Transparente WebM-Videos, GIFs, PNG und WebP gehen sofort; für andere wie ProRes 4444 braucht er [ffmpeg](https://ffmpeg.org), das nicht enthalten ist. Nimm nur auf und teile nur, was du darfst.
 - Gesucht wird in Namen, nicht im Inhalt der Dateien. Netzwerk- und USB-Laufwerke fehlen im Index.
 - Die Fenster funktionieren noch nicht mit Screenreadern. Hilfe ist willkommen.
 

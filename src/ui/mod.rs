@@ -19,6 +19,8 @@ pub mod settings;
 
 use crate::config::{self, Config, Pin};
 use crate::engine::{Engine, MSG_IMAGES, MSG_NEWS, MSG_RESULTS, MSG_STATUS, MSG_SYSTEM, MSG_UPDATE, Notify, Target};
+use crate::rec::setup::Setup;
+use crate::rec::ui as rec;
 use crate::sys::clipboard::Clipboard;
 use crate::sys::drag::{self, Dropped};
 use crate::sys::winkey::WinKey;
@@ -39,6 +41,7 @@ use pop::{Place, Pop, Space};
 use search::Search;
 use settings::Settings;
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -80,6 +83,8 @@ const HOT_SEARCH: i32 = 1;
 const HOT_PANEL: i32 = 2;
 /// Win and a key that no keyboard has, sent by the keyboard hook in place of the Windows key.
 const HOT_WIN: i32 = 3;
+/// Choosing an area for the recorder.
+const HOT_AREA: i32 = 4;
 
 /// What all windows share.
 pub struct Ctx {
@@ -104,6 +109,8 @@ pub enum Which {
     Planner,
     Loader,
     Board,
+    /// A program of its own: a camera driver that crashes must not take the taskbar with it.
+    Recorder,
     Menu,
     Tip,
     /// The open windows of an app in the bar.
@@ -134,6 +141,7 @@ impl Which {
             Which::Planner => '\u{E787}',
             Which::Loader => '\u{E896}',
             Which::Board => '\u{EE56}',
+            Which::Recorder => '\u{E714}',
             _ => '\u{E721}',
         }
     }
@@ -244,7 +252,8 @@ struct Views {
 impl Views {
     fn get(&mut self, w: Which) -> &mut dyn View {
         match w {
-            Which::Search => &mut self.search,
+            // The recorder never gets here, see `App::open`.
+            Which::Search | Which::Recorder => &mut self.search,
             Which::Panel => &mut self.panel,
             Which::Settings => &mut self.settings,
             Which::Hub | Which::Page(_) => &mut self.hub,
@@ -341,6 +350,9 @@ impl App {
             if o != w && !self.views.get(o).pop().sticky {
                 self.close(o);
             }
+        }
+        if w == Which::Recorder {
+            return rec::open(rec::Ask::Area);
         }
         let space = self.space();
         let v = self.views.get(w);
@@ -614,6 +626,10 @@ impl App {
         let p = register_hotkey(self.main, HOT_PANEL, &c.panel_hotkey, "ctrl+shift+f12");
         let taken = if s.as_deref() != Some(&c.search_hotkey) { Some(0) } else { (p.as_deref() != Some(&c.panel_hotkey)).then_some(1) };
         self.views.settings.set_taken(taken);
+        if self.ctx.config.recorder {
+            let k = Setup::load().pick_key;
+            self.views.settings.area_key = register_hotkey(self.main, HOT_AREA, &k, &k);
+        }
         (s, p)
     }
     fn release_keys(&self) {
@@ -621,6 +637,7 @@ impl App {
         unsafe {
             let _ = UnregisterHotKey(Some(self.main), HOT_SEARCH);
             let _ = UnregisterHotKey(Some(self.main), HOT_PANEL);
+            let _ = UnregisterHotKey(Some(self.main), HOT_AREA);
         }
     }
 
@@ -703,6 +720,10 @@ impl App {
         let _ = config::save(&new);
         self.views.settings.draft = new.clone();
         self.apply_clipboard();
+        self.ctx.engine.recorder.store(new.recorder, Relaxed);
+        if old.recorder && !new.recorder {
+            rec::tell(rec::Ask::Quit);
+        }
         if self.views.hub.pop.is_open() {
             self.views.hub.refresh(&self.ctx);
         }
@@ -850,10 +871,15 @@ impl App {
         }
         match msg {
             WM_HOTKEY if w.0 as i32 == HOT_PANEL => self.toggle(Which::Panel),
+            WM_HOTKEY if w.0 as i32 == HOT_AREA => self.open(Which::Recorder),
             WM_HOTKEY => self.toggle(Which::Search),
             MSG_COMMAND if w.0 == 0 => self.open(Which::Search),
             MSG_COMMAND if w.0 == 1 => self.open(Which::Panel),
             MSG_COMMAND if w.0 == 3 => self.open(Which::Settings),
+            MSG_COMMAND if w.0 == crate::install::KEYS_OFF => self.release_keys(),
+            MSG_COMMAND if w.0 == crate::install::KEYS_ON => {
+                self.register_keys();
+            }
             MSG_TRAY if l.0 as u32 & 0xffff == WM_LBUTTONUP => self.toggle(Which::Panel),
             MSG_DEACTIVATED => {
                 // SAFETY: plain query.
@@ -1251,7 +1277,7 @@ fn copy_into(to: &mut [u16], s: &str) {
     to[to.len() - 1] = 0;
 }
 
-fn own_icon() -> HICON {
+pub(crate) fn own_icon() -> HICON {
     // SAFETY: the icon comes from our own resources.
     unsafe {
         let module = GetModuleHandleW(None).unwrap_or_default();
@@ -1282,7 +1308,11 @@ fn tray_icon(hwnd: HWND, action: NOTIFY_ICON_MESSAGE, balloon: Option<&str>) {
 }
 
 fn tray_menu(hwnd: HWND) {
-    let items = [(1, t("Search")), (2, t("Quick settings")), (3, t("Hub")), (0, ""), (4, t("Settings")), (0, ""), (5, t("Quit Zack"))];
+    let mut items =
+        vec![(1, t("Search")), (2, t("Quick settings")), (3, t("Hub")), (0, ""), (4, t("Settings")), (0, ""), (5, t("Quit Zack"))];
+    if APP.with(|a| a.borrow().as_ref().is_some_and(|a| a.ctx.config.recorder)) {
+        items.insert(3, (6, t("Recorder")));
+    }
     // SAFETY: the menu is destroyed after use; no borrow of APP is held while it is open.
     let choice = unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
@@ -1302,6 +1332,7 @@ fn tray_menu(hwnd: HWND) {
         2 => Which::Panel,
         3 => Which::Hub,
         4 => Which::Settings,
+        6 => Which::Recorder,
         // SAFETY: ends our message loop.
         5 => return unsafe { PostQuitMessage(0) },
         _ => return,
@@ -1324,9 +1355,17 @@ fn register_hotkey(hwnd: HWND, id: i32, wanted: &str, fallback: &str) -> Option<
     })
 }
 
-fn hotkey_is_free(k: &str) -> bool {
+/// Alt, Ctrl, Shift and Win as bits, the way shortcuts are registered.
+pub(crate) fn keys_down() -> u32 {
+    // SAFETY: plain query.
+    let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+    let mods = [(1, VK_MENU), (2, VK_CONTROL), (4, VK_SHIFT), (8, VK_LWIN), (8, VK_RWIN)];
+    mods.iter().filter(|m| down(m.1)).fold(0, |a, m| a | m.0)
+}
+
+pub(crate) fn hotkey_is_free(k: &str) -> bool {
     const TEST: i32 = 77;
-    let Some((mods, vk)) = config::hotkey(k) else { return false };
+    let Some((mods, vk)) = config::any_key(k) else { return false };
     // SAFETY: registered for this thread and released at once.
     unsafe {
         let ok = RegisterHotKey(None, TEST, HOT_KEY_MODIFIERS(mods), vk).is_ok();
@@ -1338,7 +1377,7 @@ fn hotkey_is_free(k: &str) -> bool {
 }
 
 /// "ctrl+alt+space" -> "Strg + Alt + Leertaste"
-fn key_name(k: &str) -> String {
+pub(crate) fn key_name(k: &str) -> String {
     let names = k.split('+').map(|p| match p.trim() {
         "ctrl" => t("Ctrl").to_owned(),
         "shift" => t("Shift").to_owned(),
@@ -1465,6 +1504,7 @@ pub fn run(start: Start) -> Result<Option<(Config, bool)>> {
         if !setup {
             drag::init();
             app.apply_clipboard();
+            engine.recorder.store(app.ctx.config.recorder, Relaxed);
             let (s, p) = app.register_keys();
             app.apply_win_key();
             app.apply_bar();

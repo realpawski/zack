@@ -45,6 +45,8 @@ pub struct Config {
     pub clipboard: bool,
     /// Asks lrclib.net for the lyrics of the current song.
     pub lyrics: bool,
+    /// Videos of a part of the screen together with the camera.
+    pub recorder: bool,
     pub web_search: String,
     /// `None` until the bar was used for the first time.
     pub pins: Option<Vec<Pin>>,
@@ -65,6 +67,7 @@ impl Default for Config {
             updates: true,
             clipboard: true,
             lyrics: false,
+            recorder: false,
             web_search: "https://duckduckgo.com/?q=".into(),
             pins: None,
         }
@@ -116,7 +119,7 @@ fn render(c: &Config) -> String {
         "; Zack settings. Everything here can also be changed in the settings window.\r\n\
          ; Keys: alt, ctrl, shift, win + a-z, 0-9, f1-f12, space\r\n\
          language = {}\r\nsearch_hotkey = {}\r\npanel_hotkey = {}\r\nwindows_key = {}\r\n\
-         bar = {}\r\nbar_position = {}\r\n; reserve, overlap or hide\r\nbar_mode = {mode}\r\nmarks = {}\r\nnotch = {}\r\nupdates = {}\r\nclipboard = {}\r\nlyrics = {}\r\nweb_search = {}\r\n",
+         bar = {}\r\nbar_position = {}\r\n; reserve, overlap or hide\r\nbar_mode = {mode}\r\nmarks = {}\r\nnotch = {}\r\nupdates = {}\r\nclipboard = {}\r\nlyrics = {}\r\nrecorder = {}\r\nweb_search = {}\r\n",
         c.lang.code(),
         c.search_hotkey,
         c.panel_hotkey,
@@ -128,6 +131,7 @@ fn render(c: &Config) -> String {
         yes(c.updates),
         yes(c.clipboard),
         yes(c.lyrics),
+        yes(c.recorder),
         c.web_search
     );
     if let Some(pins) = &c.pins {
@@ -163,6 +167,7 @@ fn parse(s: &str) -> Config {
             "notch" => c.notch = on,
             "clipboard" => c.clipboard = on,
             "lyrics" => c.lyrics = on,
+            "recorder" => c.recorder = on,
             "updates" => c.updates = on,
             // Only real web addresses: this string is handed to the shell.
             "web_search" if v.starts_with("https://") || v.starts_with("http://") => c.web_search = v,
@@ -188,6 +193,11 @@ fn parse(s: &str) -> Config {
 
 /// "ctrl+alt+space" -> (modifier bits, virtual key)
 pub fn hotkey(s: &str) -> Option<(u32, u32)> {
+    any_key(s).filter(|k| k.0 != 0)
+}
+
+/// Like [`hotkey`], but f1 to f12 may stand alone.
+pub fn any_key(s: &str) -> Option<(u32, u32)> {
     let (mut mods, mut key) = (0, None);
     for part in s.to_lowercase().split('+').map(str::trim) {
         match part {
@@ -203,7 +213,7 @@ pub fn hotkey(s: &str) -> Option<(u32, u32)> {
             }
         }
     }
-    key.filter(|_| mods != 0).map(|k| (mods, k))
+    key.filter(|k| mods != 0 || (0x70..=0x7B).contains(k)).map(|k| (mods, k))
 }
 
 /// The opposite of [`hotkey`]; `None` for keys that make no good shortcut.
@@ -218,10 +228,19 @@ pub fn hotkey_name(mods: u32, vk: u32) -> Option<String> {
     if mods & !4 == 0 {
         return None;
     }
+    Some(join(mods, &key))
+}
+
+/// Like [`hotkey_name`], but f1 to f12 may stand alone.
+pub fn any_key_name(mods: u32, vk: u32) -> Option<String> {
+    if (0x70..=0x7B).contains(&vk) { Some(join(mods, &format!("f{}", vk - 0x6F))) } else { hotkey_name(mods, vk) }
+}
+
+fn join(mods: u32, key: &str) -> String {
     let names = [(8, "win"), (2, "ctrl"), (1, "alt"), (4, "shift")];
     let mut s: String = names.iter().filter(|n| mods & n.0 != 0).map(|n| format!("{}+", n.1)).collect();
-    s += &key;
-    Some(s)
+    s += key;
+    s
 }
 
 #[cfg(test)]
@@ -233,6 +252,9 @@ mod tests {
         assert_eq!(hotkey("ctrl + shift + F12"), Some((6, 0x7B)));
         assert_eq!(hotkey("a"), None);
         assert_eq!(hotkey("ctrl+nonsense"), None);
+        assert_eq!((hotkey("f9"), any_key("f9"), any_key("q")), (None, Some((0, 0x78)), None));
+        assert_eq!((hotkey_name(0, 0x78), any_key_name(0, 0x78).as_deref()), (None, Some("f9")));
+        assert_eq!((any_key_name(0, 0x51), any_key_name(2, 0x51).as_deref()), (None, Some("ctrl+q")));
         assert_eq!(hotkey_name(3, 0x4B).as_deref(), Some("ctrl+alt+k"));
         assert_eq!(hotkey_name(4, 0x4B), None);
         assert_eq!(hotkey(&hotkey_name(9, 0x7B).unwrap()), Some((9, 0x7B)));
@@ -252,6 +274,7 @@ mod tests {
             bar_top: true,
             bar_mode: BarMode::Hide,
             notch: true,
+            recorder: true,
             pins: Some(vec![pin]),
             ..Default::default()
         };
