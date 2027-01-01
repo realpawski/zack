@@ -3,6 +3,7 @@
 //! It runs as a process of its own (`zack --recorder`). While it is switched off or not in use it
 //! costs nothing, and a camera driver that crashes cannot take search or taskbar with it.
 
+pub mod arrange;
 pub mod camera;
 pub mod file;
 pub mod gpu;

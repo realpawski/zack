@@ -1,5 +1,6 @@
 //! `%APPDATA%\Zack\recorder.ini`: what is recorded and where it goes.
 
+use super::arrange::{LAYOUTS, Pane};
 use super::gpu::{H, Part, W};
 use crate::config;
 use std::path::PathBuf;
@@ -61,11 +62,9 @@ pub struct Setup {
     pub mic_gain: f32,
     pub sound_gain: f32,
     pub mirror: bool,
-    /// Which part of the camera picture is used: how close, and how far from the middle (-1 to 1).
-    pub zoom: f32,
-    pub shift: (f32, f32),
-    /// Camera and screen share the picture evenly. Otherwise the screen is 16:9 and the camera gets the rest.
-    pub half: bool,
+    /// Where the camera and the chosen area are in the video, and which part of them can be seen.
+    pub cam: Pane,
+    pub screen: Pane,
     pub fps: u32,
     pub fine: bool,
     /// Empty: ask after every recording.
@@ -86,9 +85,8 @@ impl Default for Setup {
             mic_gain: 1.0,
             sound_gain: 0.7,
             mirror: false,
-            zoom: 1.0,
-            shift: (0.0, 0.0),
-            half: false,
+            cam: Pane::new(LAYOUTS[0][0]),
+            screen: Pane::new(LAYOUTS[0][1]),
             fps: 60,
             fine: true,
             folder: String::new(),
@@ -107,28 +105,28 @@ impl Setup {
         config::write_file(FILE, &self.render())
     }
 
-    /// Height of the camera in the finished video.
-    pub fn split(&self) -> u32 {
-        if self.half { H / 2 } else { H - 608 }
+    /// The ready-made layout in use, if nothing was moved.
+    pub fn layout(&self) -> Option<usize> {
+        LAYOUTS.iter().position(|l| *l == [self.cam.frame, self.screen.frame])
     }
-    /// Width to height of the part of the screen.
-    pub fn aspect(&self) -> f32 {
-        if self.half { 9.0 / 8.0 } else { 16.0 / 9.0 }
+    pub fn set_layout(&mut self, i: usize) {
+        [self.cam, self.screen] = LAYOUTS[i].map(Pane::new);
     }
     /// Adds a file of this size where it most likely belongs, or around `at`.
     pub fn put_over(&mut self, file: String, size: (u32, u32), at: Option<(f32, f32)>) {
-        let (w, h, split) = (W as f32, H as f32, self.split() as f32);
+        let (w, h, cam, screen) = (W as f32, H as f32, self.cam.frame, self.screen.frame);
+        let over = |p: Part| (p.x + p.w / 2.0, p.y + p.h / 2.0, p.w);
         let shape = size.0 as f32 / size.1.max(1) as f32;
         let like = |a: f32| (shape / a - 1.0).abs() < 0.03;
         let (x, y, w) = if like(w / h) {
             (w / 2.0, h / 2.0, w) // a frame for the whole video
-        } else if like(w / split) {
-            (w / 2.0, split / 2.0, w)
-        } else if like(w / (h - split)) || like(16.0 / 9.0) {
-            (w / 2.0, (split + h) / 2.0, w)
+        } else if like(cam.w / cam.h) {
+            over(cam)
+        } else if like(screen.w / screen.h) || like(16.0 / 9.0) {
+            over(screen)
         } else {
             // On the seam it hides the least of both.
-            let (x, y) = at.unwrap_or((w / 2.0, split));
+            let (x, y) = at.unwrap_or((w / 2.0, cam.y + cam.h));
             (x.clamp(0.0, w), y.clamp(0.0, h), (w * 0.45).min(h * 0.3 * shape).max(Over::WIDTHS.0))
         };
         self.over.push(Over { file, on: true, x, y, w });
@@ -149,7 +147,7 @@ impl Setup {
         let mut text = format!(
             "; The recorder of Zack. Everything here can also be changed in its window.\r\n\
              done = {}\r\ncamera = {}\r\nmicrophone = {}\r\nsound = {sound}\r\nmicrophone_volume = {:.2}\r\nsound_volume = {:.2}\r\n\
-             mirror = {}\r\nzoom = {:.3}\r\nshift_x = {:.3}\r\nshift_y = {:.3}\r\nhalf = {}\r\nfps = {}\r\nfine = {}\r\n\
+             mirror = {}\r\ncamera_frame = {}\r\nscreen_frame = {}\r\nfps = {}\r\nfine = {}\r\n\
              folder = {}\r\narea_key = {}\r\nrecord_key = {}\r\n",
             yes(self.done),
             self.camera,
@@ -157,10 +155,8 @@ impl Setup {
             self.mic_gain,
             self.sound_gain,
             yes(self.mirror),
-            self.zoom,
-            self.shift.0,
-            self.shift.1,
-            yes(self.half),
+            self.cam.render(),
+            self.screen.render(),
             self.fps,
             yes(self.fine),
             self.folder,
@@ -195,10 +191,13 @@ fn parse(s: &str) -> Setup {
             "microphone_volume" => c.mic_gain = number(0.0, 2.0, 1.0),
             "sound_volume" => c.sound_gain = number(0.0, 2.0, 0.7),
             "mirror" => c.mirror = on,
-            "zoom" => c.zoom = number(1.0, 4.0, 1.0),
-            "shift_x" => c.shift.0 = number(-1.0, 1.0, 0.0),
-            "shift_y" => c.shift.1 = number(-1.0, 1.0, 0.0),
-            "half" => c.half = on,
+            "camera_frame" => c.cam = Pane::parse(v).unwrap_or(c.cam),
+            "screen_frame" => c.screen = Pane::parse(v).unwrap_or(c.screen),
+            // Written by 0.4.0, which only had two layouts.
+            "zoom" => c.cam.zoom = number(1.0, 4.0, 1.0),
+            "shift_x" => c.cam.shift.0 = number(-1.0, 1.0, 0.0),
+            "shift_y" => c.cam.shift.1 = number(-1.0, 1.0, 0.0),
+            "half" => [c.cam.frame, c.screen.frame] = LAYOUTS[on as usize],
             "fps" => c.fps = if v == "30" { 30 } else { 60 },
             "fine" => c.fine = on,
             "folder" => c.folder = v.into(),
@@ -234,9 +233,8 @@ mod tests {
             mic_gain: 1.25,
             sound_gain: 0.0,
             mirror: true,
-            zoom: 1.5,
-            shift: (-0.25, 1.0),
-            half: true,
+            cam: Pane { zoom: 1.5, shift: (-0.25, 1.0), ..Pane::new(LAYOUTS[3][0]) },
+            screen: Pane { zoom: 2.0, ..Pane::new(LAYOUTS[2][1]) },
             fps: 30,
             fine: false,
             folder: r"D:\Reels = new".into(),
@@ -253,7 +251,7 @@ mod tests {
     #[test]
     fn nonsense_in_the_file_does_no_harm() {
         let s = parse("zoom = NaN\nfps = 1000\nshift_x = -7\narea_key = x\nmicrophone_volume = loud\nrecord_key = q");
-        assert_eq!((s.zoom, s.fps, s.shift.0, s.mic_gain), (1.0, 60, -1.0, 1.0));
+        assert_eq!((s.cam.zoom, s.fps, s.cam.shift.0, s.mic_gain), (1.0, 60, -1.0, 1.0));
         assert_eq!((s.pick_key.as_str(), s.record_key.as_str()), ("alt+shift+s", "f9"));
     }
     #[test]
@@ -279,11 +277,14 @@ mod tests {
         assert_eq!((s.over[5].x, s.over[5].y), (100.0, 0.0));
     }
     #[test]
-    fn both_shapes_fill_the_picture() {
-        for half in [false, true] {
-            let s = Setup { half, ..Default::default() };
-            let screen = (H - s.split()) as f32;
-            assert!((1080.0 / screen / s.aspect() - 1.0).abs() < 0.002, "the screen would look stretched");
-        }
+    fn the_setup_of_0_4_0_still_works() {
+        let s = parse("zoom = 1.500\nshift_x = 0.250\nshift_y = 0.000\nhalf = yes");
+        assert_eq!((s.layout(), s.cam.zoom, s.cam.shift.0), (Some(1), 1.5, 0.25));
+        let mut s = parse("half = no");
+        assert_eq!(s.layout(), Some(0));
+        s.screen.frame.x = 5.0;
+        assert_eq!(s.layout(), None);
+        s.set_layout(3);
+        assert_eq!(s.layout(), Some(3));
     }
 }

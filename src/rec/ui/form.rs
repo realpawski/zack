@@ -2,7 +2,9 @@
 
 use crate::config::{any_key, any_key_name};
 use crate::engine::Image;
+use crate::rec::arrange::LAYOUTS;
 use crate::rec::camera::{self, Seen};
+use crate::rec::gpu::W;
 use crate::rec::layer::{Why, ffmpeg};
 use crate::rec::session::Status;
 use crate::rec::setup::{MOST, NONE, Setup, Sound};
@@ -37,7 +39,7 @@ pub enum Hot {
     Sound(usize),
     /// Volume of the microphone and of the program.
     Gain(usize),
-    Half(usize),
+    Layout(usize),
     Fps(usize),
     Fine(usize),
     Ask,
@@ -60,6 +62,8 @@ pub enum Wish {
     /// Choose files that lie on top of the video.
     Add,
     Folder,
+    /// Moves what is chosen in the preview, in pixels of the video.
+    Nudge(f32, f32),
     Close,
 }
 
@@ -170,7 +174,9 @@ impl Form {
         for i in 0..2 {
             v.push((Hot::Gain(i), rect(PAD + i as f32 * (half + 16.0), SOUND + 2.0 * ROW + 2.0, half, 36.0)));
         }
-        chips(VIDEO, &[t("Large camera"), t("Half and half")], &Hot::Half, &mut v);
+        for i in 0..LAYOUTS.len() {
+            v.push((Hot::Layout(i), rect(right - (LAYOUTS.len() - i) as f32 * 48.0 + 6.0, VIDEO + 2.0, 42.0, 42.0)));
+        }
         chips(VIDEO + ROW, &["30", "60"], &Hot::Fps, &mut v);
         chips(VIDEO + 2.0 * ROW, &[t("Smaller file"), t("Best")], &Hot::Fine, &mut v);
         let w = g.measure(t("Ask every time"), 13.5, 600) + 26.0;
@@ -238,7 +244,7 @@ impl Form {
                 self.drag = Some(i);
                 return self.slide(g, s, i, x);
             }
-            Hot::Half(i) => s.half = i == 1,
+            Hot::Layout(i) => s.set_layout(i),
             Hot::Fps(i) => s.fps = [30, 60][i],
             Hot::Fine(i) => s.fine = i == 1,
             Hot::Ask => s.folder.clear(),
@@ -253,7 +259,15 @@ impl Form {
 
     pub fn on_key(&mut self, s: &mut Setup, vk: u32) -> Wish {
         let Some(i) = self.listening else {
-            return if vk == 0x1B { Wish::Close } else { Wish::Nothing };
+            let far = if crate::ui::held(0x10) { 10.0 } else { 1.0 };
+            return match vk {
+                0x1B => Wish::Close,
+                0x25 => Wish::Nudge(-far, 0.0),
+                0x26 => Wish::Nudge(0.0, -far),
+                0x27 => Wish::Nudge(far, 0.0),
+                0x28 => Wish::Nudge(0.0, far),
+                _ => Wish::Nothing,
+            };
         };
         if vk == 0x1B {
             self.listening = None;
@@ -294,13 +308,13 @@ impl Form {
             c.fill(rect(PAD, y - 38.0, WIDTH - 2.0 * PAD, 1.0), 0.0, white(0.10));
             c.text(g, name, rect(PAD, y - 28.0, 300.0, 20.0), 12.5, 600, c.accent, Align::Left);
         };
-        head(CAMERA, t("Above"));
+        head(CAMERA, t("Camera"));
         let mode = match self.status.camera {
             Seen::On(w, h, fps) => format!("{w} × {h}, {fps} {}", t("pictures per second")),
             Seen::Gone => t("Does not answer").to_owned(),
             _ => String::new(),
         };
-        label(CAMERA, t("Camera"), &mode);
+        label(CAMERA, t("Device"), &mode);
         label(CAMERA + ROW, t("Mirror it"), t("Like in a mirror. Writing is then the wrong way round."));
         head(OVER, t("Overlays"));
         let (say, color) = self.about_over(s);
@@ -313,7 +327,9 @@ impl Form {
         label(SOUND, t("Microphone"), if self.status.mic_failed { t("Windows does not let Zack use it") } else { "" });
         label(SOUND + ROW, t("From the screen"), "");
         head(VIDEO, t("Video"));
-        label(VIDEO, t("Split"), "");
+        let names = [t("Large camera"), t("Half and half"), t("Large screen"), t("Small camera")];
+        let layout = if let Some(Hot::Layout(i)) = self.hot { Some(i) } else { s.layout() };
+        label(VIDEO, t("Layout"), layout.map_or(t("Arranged by you"), |i| names[i]));
         label(VIDEO + ROW, t("Pictures per second"), "");
         label(VIDEO + 2.0 * ROW, t("Quality"), &format!("1080 × 1920, {} Mbit/s", s.bits() / 1_000_000));
         label(VIDEO + 3.0 * ROW, t("Save to"), "");
@@ -360,7 +376,18 @@ impl Form {
                 }
                 Hot::Sound(i) => chip(SOUNDS[i] == s.sound, [t("The program"), t("Whole PC"), t("Off")][i]),
                 Hot::Gain(i) => self.draw_gain(g, c, s, i, r),
-                Hot::Half(i) => chip((i == 1) == s.half, [t("Large camera"), t("Half and half")][i]),
+                Hot::Layout(i) => {
+                    let on = s.layout() == Some(i);
+                    c.fill(r, 12.0, if on { white(0.96) } else { white(if hover { 0.17 } else { 0.09 }) });
+                    let (w, h) = (18.0, 32.0);
+                    let (x, y) = (r.x + (r.w - w) / 2.0, r.y + (r.h - h) / 2.0);
+                    let [cam, screen] = LAYOUTS[i].map(|p| {
+                        let k = w / W as f32;
+                        rect(x + p.x * k, y + p.y * k, p.w * k, p.h * k).inset(0.75)
+                    });
+                    c.fill(screen, 2.0, if on { rgba(0.07, 0.07, 0.09, 0.3) } else { white(0.35) });
+                    c.fill(cam, 2.0, if on { INK } else { c.accent });
+                }
                 Hot::Fps(i) => chip([30, 60][i] == s.fps, ["30", "60"][i]),
                 Hot::Fine(i) => chip((i == 1) == s.fine, [t("Smaller file"), t("Best")][i]),
                 Hot::Ask => chip(s.folder.is_empty(), t("Ask every time")),
@@ -380,7 +407,14 @@ impl Form {
             }
         }
         let r = rect(PAD, HEIGHT - 64.0, 360.0, 38.0);
-        c.block(g, t("The preview shows every change at once. Drag the camera picture there to move it."), r, 12.5, 400, white(0.55));
+        c.block(
+            g,
+            t("Arrange camera, screen and overlays in the preview: drag to move, pull the dots to resize."),
+            r,
+            12.5,
+            400,
+            white(0.55),
+        );
         c.finish();
     }
 

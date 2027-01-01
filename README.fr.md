@@ -99,6 +99,7 @@ Facultatif. Votre caméra en haut, une partie de l’écran en bas : l’aperçu
 <p align="center"><img src="assets/recorder.webp" width="820" alt="Enregistreur avec la caméra en haut et un jeu en bas, à côté de ses réglages avec quatre superpositions"></p>
 
 - <kbd>Alt</kbd> + <kbd>Maj</kbd> + <kbd>S</kbd>, puis tracez un cadre autour de ce qui doit être dans la vidéo. <kbd>F9</kbd> démarre et arrête. Les deux se changent.
+- Placez tout comme dans OBS : cliquez sur la caméra ou l’écran dans l’aperçu, déplacez, tirez les coins et les bords. Les éléments s’alignent et les distances s’affichent. Ou prenez l’une des quatre dispositions prêtes.
 - Superposez images, GIF et vidéos, même transparents. Glissez-les dans l’aperçu, tournez la molette pour changer leur taille. Les animations commencent avec l’enregistrement.
 - Enregistre le son de ce programme ou de tout le PC, ainsi que votre micro. Chacun a son propre volume.
 - Jusqu’à 60 images par seconde en haute qualité, encodées par la carte graphique. L’aperçu lui-même n’apparaît jamais dans la vidéo.

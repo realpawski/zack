@@ -1,6 +1,7 @@
 //! The thread that keeps everything together: fetches pictures, composes them, feeds the preview
 //! and writes the file.
 
+use super::arrange::{self, Pane};
 use super::camera::{Camera, Seen};
 use super::file::File;
 use super::gpu::{Gpu, H, Part, W};
@@ -321,14 +322,20 @@ impl Worker {
 
     fn compose(&self) -> Result<()> {
         let s = &self.setup;
-        let split = s.split() as f32;
         let face = self.face.as_ref().map(|b| {
             // SAFETY: plain COM call.
             let size = unsafe { b.GetPixelSize() };
             // Seen in the mirror, the other side is the left one.
-            let dx = if s.mirror { -s.shift.0 } else { s.shift.0 };
-            (b, Part::crop(size.width as f32, size.height as f32, W as f32 / split, s.zoom, dx, s.shift.1), s.mirror)
+            let dx = if s.mirror { -s.cam.shift.0 } else { s.cam.shift.0 };
+            let seen = Pane { shift: (dx, s.cam.shift.1), ..s.cam }.view((size.width as f32, size.height as f32));
+            (b, seen, s.cam.frame, s.mirror)
         });
+        let screen = self.screen.as_ref().and_then(Screen::picture).map(|(b, area)| {
+            let p = s.screen.view((area.w, area.h));
+            (b, Part { x: area.x + p.x, y: area.y + p.y, ..p }, s.screen.frame, false)
+        });
+        let order = if arrange::camera_in_front(&s.cam, &s.screen) { [screen, face] } else { [face, screen] };
+        let panes: Vec<_> = order.into_iter().flatten().collect();
         let over: Vec<_> = self
             .over
             .iter()
@@ -340,7 +347,7 @@ impl Worker {
                 Some((b, o.part((size.width, size.height))))
             })
             .collect();
-        self.gpu.compose(face, self.screen.as_ref().and_then(Screen::picture), &over, split)
+        self.gpu.compose(&panes, &over)
     }
 
     fn record(&mut self, path: PathBuf) -> Result<()> {

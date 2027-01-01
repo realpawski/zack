@@ -99,6 +99,7 @@ Opcional. Tu cámara arriba, una parte de la pantalla abajo: la vista previa mue
 <p align="center"><img src="assets/recorder.webp" width="820" alt="Grabadora con la cámara arriba y un juego abajo, junto a sus ajustes con cuatro superposiciones"></p>
 
 - <kbd>Alt</kbd> + <kbd>Mayús</kbd> + <kbd>S</kbd> y arrastra sobre lo que debe salir en el vídeo. <kbd>F9</kbd> empieza y termina. Puedes cambiar ambos.
+- Colócalo todo como en OBS: haz clic en la cámara o la pantalla en la vista previa, arrástrala y tira de esquinas y bordes. Se ajusta sola y muestra las distancias. O elige una de las cuatro disposiciones listas.
 - Pon encima imágenes, GIF y vídeos, también transparentes. Arrástralos en la vista previa y gira la rueda del ratón para cambiar su tamaño. Las animaciones empiezan con la grabación.
 - Graba el sonido de ese programa o de todo el PC, y tu micrófono. Cada uno con su propio volumen.
 - Hasta 60 imágenes por segundo en alta calidad, codificadas por la tarjeta gráfica. La vista previa nunca aparece en el vídeo.

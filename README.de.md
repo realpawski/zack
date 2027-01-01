@@ -99,6 +99,7 @@ Wenn du willst. Oben deine Kamera, unten ein Teil des Bildschirms: Die Vorschau 
 <p align="center"><img src="assets/recorder.webp" width="820" alt="Rekorder mit Kamera oben und Spiel unten, daneben die Einrichtung mit vier Overlays"></p>
 
 - <kbd>Alt</kbd> + <kbd>Umschalt</kbd> + <kbd>S</kbd> und über das ziehen, was ins Video soll. <kbd>F9</kbd> startet und stoppt. Beides kannst du ändern.
+- Ordne alles an wie in OBS: Kamera oder Bildschirm in der Vorschau anklicken, verschieben, an Ecken und Kanten ziehen. Es rastet ein und zeigt die Abstände. Oder du nimmst eine von vier fertigen Anordnungen.
 - Leg Bilder, GIFs und Videos darüber, auch transparente. In der Vorschau ziehst du sie an ihren Platz, mit dem Mausrad änderst du die Größe. Animationen beginnen mit der Aufnahme.
 - Nimmt den Ton genau dieses Programms oder des ganzen PCs auf, dazu dein Mikrofon. Jedes hat seine eigene Lautstärke.
 - Bis zu 60 Bilder pro Sekunde in hoher Qualität, kodiert von der Grafikkarte. Die Vorschau selbst ist nie im Video zu sehen.

@@ -1356,6 +1356,12 @@ fn register_hotkey(hwnd: HWND, id: i32, wanted: &str, fallback: &str) -> Option<
 }
 
 /// Alt, Ctrl, Shift and Win as bits, the way shortcuts are registered.
+/// Whether a key is down right now, also while another program has the keyboard.
+pub(crate) fn held(vk: i32) -> bool {
+    // SAFETY: plain query.
+    unsafe { GetAsyncKeyState(vk) < 0 }
+}
+
 pub(crate) fn keys_down() -> u32 {
     // SAFETY: plain query.
     let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;

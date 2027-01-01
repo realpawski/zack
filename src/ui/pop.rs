@@ -92,12 +92,17 @@ impl Pop {
         self.canvas.is_some()
     }
 
-    pub fn open(&mut self, g: &Gfx, height: f32, space: Space) {
-        let (_, area, mut scale) = monitor_at_mouse();
+    /// The work area below the mouse, and how large a step of the layout will be there.
+    pub fn room(&self, space: Space) -> (RECT, f32) {
+        let (_, area, scale) = monitor_at_mouse();
         // On a small screen with large scaling the whole window shrinks a little instead of being cut off.
         let room = (area.bottom - area.top) as f32 / (self.max_height + space.top + space.bottom + 16.0);
         let wide = (area.right - area.left) as f32 / (self.width + 16.0);
-        scale = scale.min(room).min(wide);
+        (area, scale.min(room).min(wide))
+    }
+
+    pub fn open(&mut self, g: &Gfx, height: f32, space: Space) {
+        let (area, scale) = self.room(space);
         let px = |v: f32| (v * scale).round() as i32;
         let (w, h) = (px(self.width), px(self.max_height));
         let (top, bottom) = (area.top + px(space.top), area.bottom - px(space.bottom));

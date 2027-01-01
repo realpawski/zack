@@ -45,9 +45,9 @@ for name, im in windows.items():
         peek = windows["windows"]  # over the second app, the one with three windows
         out.alpha_composite(peek, (out.width // 2 - 138 - peek.width // 2, high - im.height - 24 - peek.height + 30))
     elif name == "recorder-setup":
-        live = windows["recorder-overlay"]  # next to each other, as on the screen
-        out = stage(im, 2200, im.height + 120, x=90)
-        out.alpha_composite(live, (out.width - 90 - live.width, (out.height - live.height) // 2))
+        live = windows["recorder-arrange"]  # next to each other, as on the screen
+        out = stage(im, 2340, im.height + 120, x=60)
+        out.alpha_composite(live, (out.width - 60 - live.width, (out.height - live.height) // 2))
         name = "recorder"
     elif name in ("planner", "search"):
         out = stage(im, max(2000, im.width + 160), im.height + 120)

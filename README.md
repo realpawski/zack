@@ -99,6 +99,7 @@ Optional. Your camera above, a part of the screen below: the preview shows the f
 <p align="center"><img src="assets/recorder.webp" width="820" alt="Recorder with a camera above and a game below, next to its settings with four overlays"></p>
 
 - <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> and drag over what belongs in the video. <kbd>F9</kbd> starts and stops. You can change both.
+- Arrange it like in OBS: click camera or screen in the preview, drag it, pull its corners and edges. It snaps into place and shows the distances. Or take one of four ready-made layouts.
 - Lay pictures, GIFs and videos on top, also see-through ones. Drag them around in the preview, turn the mouse wheel to resize them. Animations begin with the recording.
 - Records the sound of that one program or of the whole PC, and your microphone. Each has its own volume.
 - Up to 60 pictures per second in high quality, encoded by the graphics card. The preview itself never shows up in the video.

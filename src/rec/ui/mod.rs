@@ -4,6 +4,7 @@ pub mod form;
 pub mod live;
 pub mod pick;
 
+use super::arrange::{self, Lines, Pane};
 use super::camera::Seen;
 use super::gpu::{H, Part, W};
 use super::layer::{self, Why};
@@ -17,9 +18,9 @@ use crate::sys::shell;
 use crate::text::{t, wide};
 use crate::ui::gfx::*;
 use crate::ui::pop::{Place, Pop, Space, monitor_at_mouse, scale_of};
-use crate::ui::{MSG_COMMAND, own_icon};
+use crate::ui::{MSG_COMMAND, held, own_icon};
 use form::{Form, Wish};
-use live::{Live, Note};
+use live::{Item, Live, Note};
 use pick::{Picked, Picker, Ring, monitor_at, program_in};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -101,11 +102,20 @@ struct Read {
     got: std::result::Result<(Image, (u32, u32)), Why>,
 }
 
-/// What the mouse is holding on to, and where that was in the beginning.
+/// What the mouse is holding on to on the preview, with everything as it was in the beginning.
+struct Pull {
+    from: (f32, f32),
+    act: Act,
+    /// A click alone moves nothing.
+    moved: bool,
+}
 #[derive(Clone, Copy)]
-enum Pull {
-    Camera((f32, f32)),
-    Over(usize, (f32, f32)),
+enum Act {
+    /// The picture inside of its frame.
+    Shift(Item, Pane),
+    Move(Item, Part),
+    /// By which edge or corner.
+    Size(Item, (i8, i8), Part),
 }
 
 struct App {
@@ -121,8 +131,11 @@ struct App {
     area: Option<RECT>,
     /// Choosing the area comes right after the first setup.
     then_pick: bool,
-    /// Where the mouse took hold of something on the preview.
-    pull: Option<(f32, f32, Pull)>,
+    pull: Option<Pull>,
+    /// Where the mouse was last seen on the preview.
+    mouse: (f32, f32),
+    /// What the frame on the screen surrounds.
+    ringed: RECT,
     /// Cameras (`true`) or microphones, for the next list.
     list: bool,
     answers: Arc<Mutex<Vec<Answer>>>,
@@ -156,23 +169,6 @@ fn stay_out(h: HWND) {
     }
 }
 
-/// How far the camera picture is shifted after it was pulled by `dx`, `dy` on the preview.
-fn pulled(s: &Setup, from: (f32, f32), camera: (u32, u32), dx: f32, dy: f32) -> (f32, f32) {
-    let (w, h) = (camera.0 as f32, camera.1 as f32);
-    let p = Part::crop(w, h, W as f32 / s.split() as f32, s.zoom, 0.0, 0.0);
-    let k = p.w / live::VIDEO.w; // camera pixels for each step on the preview
-    let one = |from: f32, d: f32, spare: f32| if spare < 1.0 { from } else { (from - 2.0 * d * k / spare).clamp(-1.0, 1.0) };
-    (one(from.0, dx, w - p.w), one(from.1, dy, h - p.h))
-}
-
-/// Moves the middle of something onto a line of `middles`, or an edge of it onto one of `edges`, if one is near.
-fn snapped(at: f32, half: f32, middles: &[f32], edges: &[f32]) -> (f32, Option<f32>) {
-    let edges = edges.iter().flat_map(|&l| [(l + half, l), (l - half, l)]);
-    let all = middles.iter().map(|&l| (l, l)).chain(edges);
-    let best = all.min_by(|a, b| (a.0 - at).abs().total_cmp(&(b.0 - at).abs()));
-    best.filter(|b| (b.0 - at).abs() < 14.0).map_or((at, None), |b| (b.0, Some(b.1)))
-}
-
 impl App {
     fn timer(&self, id: usize, ms: Option<u32>) {
         // SAFETY: timers of our own window.
@@ -204,7 +200,7 @@ impl App {
     fn pick(&mut self) {
         if self.picker.is_none() {
             self.ring.hide();
-            self.picker = Picker::open(&self.gfx, self.setup.aspect()).ok();
+            self.picker = Picker::open(&self.gfx, self.setup.screen.aspect()).ok();
             self.timer(TIMER_LOOK, Some(60)); // windows may come and go below a mouse that stands still
         }
     }
@@ -213,7 +209,10 @@ impl App {
         self.picker = None;
         if let Some(a) = area {
             self.area = Some(a);
+            self.setup.screen = Pane::new(self.setup.screen.frame); // all of what was just chosen
             self.open_live();
+            self.changed();
+            let _ = self.setup.save();
         }
         if !self.live.pop.is_open() {
             return quit(); // cancelled before anything was there
@@ -233,7 +232,7 @@ impl App {
             self.send(Cmd::Area(None, None));
             return self.paint_live(true);
         }
-        let program = program_in(&a);
+        let program = program_in(&self.seen(a));
         let here = RECT { left: a.left - all.left, top: a.top - all.top, right: a.right - all.left, bottom: a.bottom - all.top };
         let source = Source::Monitor(m.0 as isize, here);
         // Tests record a window of their own instead of the real screen.
@@ -241,8 +240,21 @@ impl App {
         let source = std::env::var("ZACK_TEST_WINDOW").ok().and_then(|h| h.parse().ok()).map_or(source, Source::Window);
         self.send(Cmd::Area(Some(source), program.as_ref().map(|p| p.0)));
         self.live.program = program.map(|p| p.1).unwrap_or_default();
-        self.ring.show(&a, if self.live.recording() { 0x3F3BFF } else { 0xFFFFFF });
+        self.draw_ring();
         self.paint_live(true);
+    }
+
+    /// The part of the area that can be seen in the video.
+    fn seen(&self, a: RECT) -> RECT {
+        let p = self.setup.screen.view(((a.right - a.left) as f32, (a.bottom - a.top) as f32));
+        let (x, y) = (a.left + p.x.round() as i32, a.top + p.y.round() as i32);
+        RECT { left: x, top: y, right: x + p.w.round() as i32, bottom: y + p.h.round() as i32 }
+    }
+    fn draw_ring(&mut self) {
+        if let Some(a) = self.area {
+            self.ringed = self.seen(a);
+            self.ring.show(&self.ringed, if self.live.recording() { 0x3F3BFF } else { 0xFFFFFF });
+        }
     }
 
     fn send(&self, c: Cmd) {
@@ -261,15 +273,16 @@ impl App {
         let (m, all) = self.area.map_or_else(|| (monitor_at_mouse().0, monitor_at_mouse().1), |a| monitor_at(a.left, a.top));
         let scale = scale_of(m);
         let px = |v: f32| (v * scale) as i32;
-        let x = all.right - px(live::WIDTH + MARGIN + 20.0);
-        let y = (all.top + all.bottom - px(live::HEIGHT + 2.0 * MARGIN)) / 2;
+        let (w, h) = (self.live.pop.width, self.live.pop.max_height);
+        let x = all.right - px(w + MARGIN + 20.0);
+        let y = (all.top + all.bottom - px(h + 2.0 * MARGIN)) / 2;
         self.live.pop.moved_to(x, y);
-        self.live.pop.open(&self.gfx, live::HEIGHT, Space::default());
-        let Some(c) = &self.live.pop.canvas else { return };
-        let (w, h) = ((live::VIDEO.w * c.scale) as u32, (live::VIDEO.h * c.scale) as u32);
-        let s = Session::start(self.setup.clone(), Notify::new(self.main), MSG_PICTURE, MSG_NEWS);
-        s.send(Cmd::Preview(w, h));
-        self.session = Some(s);
+        self.live.pop.open(&self.gfx, h, Space::default());
+        if !self.live.pop.is_open() {
+            return;
+        }
+        self.session = Some(Session::start(self.setup.clone(), Notify::new(self.main), MSG_PICTURE, MSG_NEWS));
+        self.send_size();
         self.take_key();
         self.paint_live(true);
         // SAFETY: our own window.
@@ -279,14 +292,52 @@ impl App {
         self.timer(TIMER_OPENING, Some(10));
     }
 
+    /// The preview comes in the size in which it is shown.
+    fn send_size(&self) {
+        if let Some(c) = &self.live.pop.canvas {
+            let v = self.live.video();
+            self.send(Cmd::Preview((v.w * c.scale) as u32, (v.h * c.scale) as u32));
+        }
+    }
+
+    /// Makes the preview large, so that everything in it can be moved, or small again.
+    fn arrange(&mut self, on: bool) {
+        if self.live.editing == on {
+            return;
+        }
+        self.let_go();
+        (self.live.editing, self.live.picked) = (on, on.then_some(Item::Camera));
+        (self.live.mark, self.live.hot) = (None, None);
+        let (w, h) = Live::size(on);
+        let p = &mut self.live.pop;
+        (p.width, p.max_height) = (w, h);
+        let Some((old_w, old_h)) = p.canvas.as_ref().map(|c| (c.w, c.h)) else { return };
+        // The right edge stays where it is, and so does the middle.
+        let (area, scale) = p.room(Space::default());
+        let px = |v: f32| (v * scale).round() as i32;
+        let (w, h, m) = (px(w) + 2 * px(MARGIN), px(h) + 2 * px(MARGIN), px(MARGIN));
+        let inside = |v: i32, low: i32, high: i32| v.min(high + m).max(low - m);
+        let x = inside(p.at.0 + old_w - w, area.left, area.right - w);
+        let y = inside(p.at.1 + (old_h - h) / 2, area.top, area.bottom - h);
+        p.moved_to(x, y);
+        p.open(&self.gfx, Live::size(on).1, Space::default());
+        p.opened = Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or(p.opened); // it was there all the time
+        p.renew_glass();
+        stay_out(p.hwnd);
+        self.live.picture = None;
+        self.send_size();
+        self.paint_live(true);
+    }
+
     fn open_form(&mut self) {
         if self.live.recording() {
             return; // a new device in the middle of a take would be heard and seen
         }
+        self.live.with_form = true;
+        self.arrange(true);
         self.open_live();
         if !self.form.pop.is_open() {
             self.form.opened();
-            self.live.editing = true;
             let new = |f: &String| self.form.thumbs.iter().all(|t| t.0 != *f);
             let files = self.setup.over.iter().map(|o| o.file.clone()).filter(new).collect();
             self.read(files, false, None);
@@ -307,7 +358,8 @@ impl App {
             self.keys(false);
         }
         self.form.pop.close();
-        (self.live.editing, self.live.mark, self.live.hot) = (false, None, None);
+        self.live.with_form = false;
+        self.arrange(false);
         self.setup.done = true;
         let _ = self.setup.save();
         if std::mem::take(&mut self.then_pick) {
@@ -359,9 +411,7 @@ impl App {
         if self.live.recording() {
             self.send(Cmd::Stop);
             (self.live.started, self.live.busy) = (None, true);
-            if let Some(a) = self.area {
-                self.ring.show(&a, 0xFFFFFF);
-            }
+            self.draw_ring();
             return self.paint_live(true);
         }
         if self.area.is_none() {
@@ -371,6 +421,7 @@ impl App {
             self.then_pick = false;
             self.close_form();
         }
+        self.arrange(false);
         self.live.note = None;
         self.live.started = Some(Instant::now());
         self.aim(); // another program may be there by now
@@ -391,9 +442,7 @@ impl App {
         self.live.status = status;
         if let Some(r) = saved {
             (self.live.started, self.live.busy) = (None, false);
-            if let Some(a) = self.area {
-                self.ring.show(&a, 0xFFFFFF);
-            }
+            self.draw_ring();
             match r {
                 Ok(p) if self.setup.folder.is_empty() => self.ask(self.live.pop.hwnd, move |h| save_as(h, &p)),
                 Ok(p) => self.live.note = Some(Note::Saved(p)),
@@ -445,7 +494,7 @@ impl App {
             Ok((small, size)) => {
                 if r.new && self.setup.over.len() < MOST {
                     self.setup.put_over(r.file.clone(), size, r.at);
-                    self.changed(false);
+                    self.changed();
                     let _ = self.setup.save();
                 }
                 Ok(small)
@@ -474,8 +523,8 @@ impl App {
             return;
         }
         let (x, y) = self.live.pop.point(LPARAM((p.y as isize) << 16 | (p.x as isize & 0xffff)));
-        let v = live::VIDEO;
-        let at = (hwnd == self.live.pop.hwnd && v.contains(x, y)).then_some(((x - v.x) * live::STEP, (y - v.y) * live::STEP));
+        let (v, step) = (self.live.video(), self.live.step());
+        let at = (hwnd == self.live.pop.hwnd && v.contains(x, y)).then_some(((x - v.x) * step, (y - v.y) * step));
         self.open_form();
         self.form.problem = None;
         self.read(files.into_iter().take(MOST).collect(), true, at);
@@ -487,7 +536,7 @@ impl App {
             match a {
                 Answer::Folder(p) => {
                     self.setup.folder = p.display().to_string();
-                    self.changed(false);
+                    self.changed();
                 }
                 Answer::Saved(p) => self.live.note = Some(Note::Saved(p)),
                 Answer::Failed(e) => self.live.note = Some(Note::Failed(e)),
@@ -502,12 +551,13 @@ impl App {
     }
 
     /// The user has changed something in the setup.
-    fn changed(&mut self, shape: bool) {
+    fn changed(&mut self) {
         self.send(Cmd::Setup(Box::new(self.setup.clone())));
-        if shape && let Some(a) = self.area {
-            // The same place in the new shape.
-            self.area = Some(pick::inside(&a, self.setup.aspect(), &a));
-            self.aim();
+        if matches!(self.live.picked, Some(Item::Over(i)) if i >= self.setup.over.len()) {
+            self.live.picked = None;
+        }
+        if self.picker.is_none() && self.area.is_some_and(|a| self.seen(a) != self.ringed) {
+            self.draw_ring();
         }
         if self.form.pop.is_open() {
             self.paint_form();
@@ -516,11 +566,26 @@ impl App {
 
     // ---- mouse and keyboard ----
 
-    fn wish(&mut self, w: Wish, half: bool) {
+    fn wish(&mut self, w: Wish) {
         match w {
             Wish::Nothing => {}
             Wish::Paint => self.paint_form(),
-            Wish::Changed => self.changed(half != self.setup.half),
+            Wish::Changed => {
+                let before = self.ringed;
+                self.changed();
+                if before != self.ringed {
+                    self.aim(); // perhaps another program now
+                }
+                self.paint_live(true);
+            }
+            Wish::Nudge(dx, dy) => {
+                if let Some((i, f)) = self.live.picked.and_then(|i| Some((i, self.live.frame(&self.setup, i)?))) {
+                    self.put(i, arrange::inside(Part { x: f.x + dx, y: f.y + dy, ..f }));
+                    self.changed();
+                    self.paint_live(true);
+                    let _ = self.setup.save();
+                }
+            }
             Wish::Listen(on) => {
                 self.keys(on);
                 self.paint_form();
@@ -555,7 +620,6 @@ impl App {
 
     fn form_message(&mut self, msg: u32, w: WPARAM, l: LPARAM) -> bool {
         let (x, y) = self.form.pop.point(l);
-        let half = self.setup.half;
         let wish = match msg {
             WM_MOUSEMOVE => {
                 self.track(self.form.pop.hwnd);
@@ -593,35 +657,148 @@ impl App {
             WM_CLOSE => Wish::Close,
             _ => return false,
         };
-        self.wish(wish, half);
+        self.wish(wish);
         true
     }
 
-    fn move_over(&mut self, i: usize, to: (f32, f32)) {
-        let Some(o) = self.setup.over.get(i) else { return };
-        if to == (o.x, o.y) {
-            return;
+    fn pane(&mut self, i: Item) -> Option<&mut Pane> {
+        match i {
+            Item::Camera => Some(&mut self.setup.cam),
+            Item::Screen => Some(&mut self.setup.screen),
+            Item::Over(_) => None,
         }
-        let size = self.live.status.looks.get(i).filter(|l| l.file == o.file).map_or((1, 1), |l| l.size);
-        let (p, w, h, split) = (o.part(size), W as f32, H as f32, self.setup.split() as f32);
-        let (x, gx) = snapped(to.0.clamp(0.0, w), p.w / 2.0, &[w / 2.0], &[0.0, w]);
-        let (y, gy) = snapped(to.1.clamp(0.0, h), p.h / 2.0, &[split / 2.0, split, (split + h) / 2.0], &[0.0, split, h]);
-        // Like a sticker: what was touched last lies on top.
-        let mut o = self.setup.over.remove(i);
-        (o.x, o.y, self.live.guides) = (x, y, (gx, gy));
-        self.setup.over.push(o);
+    }
+    /// The size of what a pane shows.
+    fn source(&self, i: Item) -> (f32, f32) {
+        match (i, &self.live.status.camera, self.area) {
+            (Item::Camera, Seen::On(w, h, _), _) => (*w as f32, *h as f32),
+            (Item::Screen, _, Some(a)) => ((a.right - a.left) as f32, (a.bottom - a.top) as f32),
+            (Item::Screen, ..) => (self.setup.screen.frame.w, self.setup.screen.frame.h),
+            _ => (1920.0, 1080.0),
+        }
+    }
+    /// Gives an item this place in the video.
+    fn put(&mut self, i: Item, f: Part) {
+        if let Item::Over(i) = i {
+            if let Some(o) = self.setup.over.get_mut(i) {
+                (o.x, o.y, o.w) = (f.x + f.w / 2.0, f.y + f.h / 2.0, f.w);
+            }
+        } else if let Some(p) = self.pane(i) {
+            p.frame = arrange::whole_pixels(f);
+        }
+    }
+
+    /// Like a sticker: what was touched last lies on top.
+    fn raise(&mut self, i: Item) -> Item {
+        use live::Hot;
+        let Item::Over(i) = i else { return i };
         let last = self.setup.over.len() - 1;
         if i != last {
+            let o = self.setup.over.remove(i);
+            self.setup.over.push(o);
             if i < self.live.status.looks.len() {
                 let l = self.live.status.looks.remove(i);
                 self.live.status.looks.push(l);
             }
-            self.live.hot = Some(live::Hot::Over(last));
-            if let Some((_, _, Pull::Over(n, _))) = &mut self.pull {
-                *n = last;
+            self.live.picked = Some(Item::Over(last));
+            if let Some(Hot::Item(h)) = &mut self.live.hot {
+                *h = Item::Over(last);
             }
         }
-        self.changed(false);
+        Item::Over(last)
+    }
+
+    /// Where an item snaps while it is moved or resized.
+    fn lines(&self, item: Item) -> Lines {
+        if held(VK_CONTROL.0 as i32) {
+            return Lines::default();
+        }
+        let (w, h) = (W as f32, H as f32);
+        let mut l = Lines { middles: [vec![w / 2.0], vec![h / 2.0]], edges: [vec![0.0, w], vec![0.0, h]] };
+        for (i, p) in [(Item::Camera, self.setup.cam), (Item::Screen, self.setup.screen)] {
+            let f = p.frame;
+            if i != item {
+                l.edges[0].extend([f.x, f.x + f.w]);
+                l.edges[1].extend([f.y, f.y + f.h]);
+            }
+            if let Item::Over(_) = item {
+                l.middles[0].push(f.x + f.w / 2.0);
+                l.middles[1].extend([f.y + f.h / 2.0, f.y + f.h]); // also on the seam
+            }
+        }
+        l
+    }
+
+    /// The mouse has moved by this many pixels of the video since it took hold of something.
+    fn pulled(&mut self, act: Act, dx: f32, dy: f32) {
+        match act {
+            Act::Shift(i, from) => {
+                let size = self.source(i);
+                if let Some(p) = self.pane(i) {
+                    *p = from.pan(size, dx, dy);
+                }
+            }
+            Act::Move(i, from) => {
+                let i = self.raise(i);
+                if let Some(p) = &mut self.pull {
+                    p.act = Act::Move(i, from);
+                }
+                let (to, guides) = arrange::moved(from, dx, dy, &self.lines(i));
+                self.live.guides = guides;
+                self.put(i, to);
+            }
+            Act::Size(i, grip, from) => {
+                let pane = self.pane(i).is_some();
+                let free = pane && held(VK_SHIFT.0 as i32);
+                let limits = if pane { (arrange::LEAST, arrange::MOST) } else { Over::WIDTHS };
+                let (to, guides) = arrange::sized(from, grip, (dx, dy), free, limits, &self.lines(i));
+                self.live.guides = guides;
+                self.put(i, to);
+            }
+        }
+        self.changed();
+        self.paint_live(false);
+    }
+
+    /// Ends a pull. Returns what it was, and whether anything moved.
+    fn let_go(&mut self) -> Option<(Act, bool)> {
+        let p = self.pull.take()?;
+        (self.live.pulling, self.live.guides) = (false, (None, None));
+        // SAFETY: matches SetCapture when it began.
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        let _ = self.setup.save();
+        Some((p.act, p.moved))
+    }
+
+    fn take_hold(&mut self, x: f32, y: f32, act: Act) {
+        self.pull = Some(Pull { from: (x, y), act, moved: false });
+        // SAFETY: our own window; released when the button goes up.
+        unsafe { SetCapture(self.live.pop.hwnd) };
+        self.paint_live(true);
+    }
+
+    /// The pointer shows what would happen.
+    fn cursor(&self) {
+        use live::Hot;
+        let c = match self.live.hot {
+            Some(Hot::Grip(0, _)) => IDC_SIZENS,
+            Some(Hot::Grip(_, 0)) => IDC_SIZEWE,
+            Some(Hot::Grip(x, y)) => {
+                if x == y {
+                    IDC_SIZENWSE
+                } else {
+                    IDC_SIZENESW
+                }
+            }
+            Some(Hot::Item(_)) => IDC_SIZEALL,
+            _ => IDC_ARROW,
+        };
+        // SAFETY: a pointer that belongs to Windows.
+        unsafe {
+            SetCursor(LoadCursorW(None, c).ok());
+        }
     }
 
     fn live_message(&mut self, msg: u32, w: WPARAM, l: LPARAM) -> bool {
@@ -629,17 +806,17 @@ impl App {
         let (x, y) = self.live.pop.point(l);
         match msg {
             WM_MOUSEMOVE | WM_MOUSELEAVE => {
-                if let Some((x0, y0, pull)) = self.pull {
-                    match (pull, &self.live.status.camera) {
-                        (Pull::Camera(from), Seen::On(cw, ch, _)) => {
-                            self.setup.shift = pulled(&self.setup, from, (*cw, *ch), x - x0, y - y0);
-                            self.changed(false);
-                        }
-                        (Pull::Over(i, from), _) => self.move_over(i, (from.0 + (x - x0) * live::STEP, from.1 + (y - y0) * live::STEP)),
-                        _ => {}
+                if let Some(p) = &mut self.pull {
+                    let (dx, dy) = (x - p.from.0, y - p.from.1);
+                    if msg == WM_MOUSEMOVE && (p.moved || dx.abs().max(dy.abs()) > 2.0) {
+                        p.moved = true;
+                        let (act, step) = (p.act, self.live.step());
+                        self.live.pulling = !matches!(act, Act::Shift(..));
+                        self.pulled(act, dx * step, dy * step);
                     }
                     return true;
                 }
+                self.mouse = (x, y);
                 if msg == WM_MOUSEMOVE {
                     self.track(self.live.pop.hwnd);
                 } else {
@@ -647,24 +824,48 @@ impl App {
                 }
                 let hot = if msg == WM_MOUSEMOVE { self.live.at(&self.gfx, &self.setup, x, y) } else { None };
                 if std::mem::replace(&mut self.live.hot, hot) != hot {
+                    self.cursor();
                     self.paint_live(true);
                 }
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let hit = self.live.at(&self.gfx, &self.setup, x, y);
                 match hit {
+                    None if self.live.editing && self.live.video().contains(x, y) => {
+                        self.live.picked = None;
+                        self.paint_live(true);
+                    }
                     None => return drag_window(self.live.pop.hwnd),
+                    Some(Hot::Arrange) => self.arrange(!self.live.editing),
                     Some(Hot::Close) if self.live.recording() => self.record(), // stops; nothing gets lost
                     Some(Hot::Close) if self.live.busy => {}
                     Some(Hot::Close) => quit(),
                     Some(Hot::Area) => self.pick(),
                     Some(Hot::Record) => self.record(),
                     Some(Hot::Setup) => self.open_form(),
-                    Some(h @ (Hot::Camera | Hot::Over(_))) => {
-                        let o = if let Hot::Over(i) = h { self.setup.over.get(i).map(|o| Pull::Over(i, (o.x, o.y))) } else { None };
-                        self.pull = Some((x, y, o.unwrap_or(Pull::Camera(self.setup.shift))));
-                        // SAFETY: our own window; released on button up.
-                        unsafe { SetCapture(self.live.pop.hwnd) };
+                    Some(Hot::Item(i)) if self.live.editing => {
+                        self.live.picked = Some(i);
+                        let size = self.source(i);
+                        if msg == WM_LBUTTONDBLCLK
+                            && let Some(p) = self.pane(i)
+                        {
+                            *p = p.whole(size);
+                            self.changed();
+                            let _ = self.setup.save();
+                            self.paint_live(true);
+                        } else if let Some(f) = self.live.frame(&self.setup, i) {
+                            self.take_hold(x, y, Act::Move(i, f));
+                        }
+                    }
+                    Some(Hot::Item(i)) => {
+                        if let Some(p) = self.pane(i).copied() {
+                            self.take_hold(x, y, Act::Shift(i, p));
+                        }
+                    }
+                    Some(Hot::Grip(gx, gy)) => {
+                        if let Some((i, f)) = self.live.picked.and_then(|i| Some((i, self.live.frame(&self.setup, i)?))) {
+                            self.take_hold(x, y, Act::Size(i, (gx, gy), f));
+                        }
                     }
                     Some(h @ (Hot::Play | Hot::Folder)) => {
                         if let Some(Note::Saved(p)) = &self.live.note {
@@ -678,27 +879,55 @@ impl App {
                     }
                 }
             }
-            WM_LBUTTONUP if self.pull.take().is_some() => {
-                self.live.guides = (None, None);
-                let _ = self.setup.save();
-                // SAFETY: matches SetCapture above.
-                unsafe {
-                    let _ = ReleaseCapture();
+            WM_RBUTTONDOWN if self.live.editing && self.pull.is_none() => {
+                if let Some(Hot::Item(i)) = self.live.at(&self.gfx, &self.setup, x, y)
+                    && let Some(p) = self.pane(i).copied()
+                {
+                    self.live.picked = Some(i);
+                    self.take_hold(x, y, Act::Shift(i, p));
                 }
             }
-            WM_MOUSEWHEEL if self.live.hot == Some(Hot::Camera) => {
-                let k = if (w.0 >> 16) as i16 > 0 { 1.08 } else { 1.0 / 1.08 };
-                self.setup.zoom = (self.setup.zoom * k).clamp(1.0, 4.0);
-                self.changed(false);
-                let _ = self.setup.save();
+            WM_LBUTTONUP | WM_RBUTTONUP if self.pull.is_some() => {
+                let screen = match self.let_go() {
+                    Some((Act::Move(Item::Screen, _), false)) if self.area.is_none() => {
+                        self.pick(); // nothing there yet that could be arranged
+                        return true;
+                    }
+                    Some((Act::Shift(i, _) | Act::Move(i, _) | Act::Size(i, ..), true)) => i == Item::Screen,
+                    _ => false,
+                };
+                if screen && self.area.is_some() {
+                    self.aim(); // perhaps another program now
+                }
+                self.paint_live(true);
             }
-            WM_MOUSEWHEEL => {
-                let Some(Hot::Over(i)) = self.live.hot else { return true };
-                let Some(o) = self.setup.over.get_mut(i) else { return true };
-                let w = o.w * if (w.0 >> 16) as i16 > 0 { 1.06 } else { 1.0 / 1.06 };
-                // Exactly as wide as the video, if it is nearly that.
-                o.w = if (w / W as f32 - 1.0).abs() < 0.025 { W as f32 } else { w.clamp(Over::WIDTHS.0, Over::WIDTHS.1) };
-                self.changed(false);
+            WM_CAPTURECHANGED if self.pull.is_some() && l.0 != self.live.pop.hwnd.0 as isize => {
+                self.let_go();
+                self.paint_live(true);
+            }
+            WM_SETCURSOR if l.0 & 0xffff == HTCLIENT as isize => self.cursor(),
+            WM_MOUSEWHEEL if self.pull.is_none() => {
+                let item = match self.live.hot {
+                    Some(Hot::Item(i)) => i,
+                    Some(Hot::Grip(..)) => self.live.picked.unwrap_or(Item::Camera),
+                    _ => return true,
+                };
+                let closer = (w.0 >> 16) as i16 > 0;
+                if let Item::Over(i) = item {
+                    let Some(o) = self.setup.over.get_mut(i) else { return true };
+                    let w = o.w * if closer { 1.06 } else { 1.0 / 1.06 };
+                    // Exactly as wide as the video, if it is nearly that.
+                    o.w = if (w / W as f32 - 1.0).abs() < 0.025 { W as f32 } else { w.clamp(Over::WIDTHS.0, Over::WIDTHS.1) };
+                } else {
+                    let (v, step, size) = (self.live.video(), self.live.step(), self.source(item));
+                    let (x, y) = ((self.mouse.0 - v.x) * step, (self.mouse.1 - v.y) * step);
+                    if let Some(p) = self.pane(item) {
+                        let (u, v) = ((x - p.frame.x) / p.frame.w, (y - p.frame.y) / p.frame.h);
+                        *p = p.zoomed(size, if closer { 1.08 } else { 1.0 / 1.08 }, u.clamp(0.0, 1.0), v.clamp(0.0, 1.0));
+                    }
+                }
+                self.changed();
+                self.paint_live(false);
                 let _ = self.setup.save();
             }
             WM_MOVE => self.live.pop.moved_to((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32),
@@ -792,7 +1021,7 @@ impl App {
             Some(i) => list.get(i).map_or(NONE.to_owned(), |d| d.id.clone()),
         };
         *(if self.list { &mut self.setup.camera } else { &mut self.setup.mic }) = id;
-        self.changed(false);
+        self.changed();
         let _ = self.setup.save();
     }
 }
@@ -1004,7 +1233,7 @@ pub fn run(a: Ask) -> Result<()> {
             });
         }
         let main = CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, w!("Zack Recorder"), WS_POPUP, 0, 0, 0, 0, None, None, Some(module), None)?;
-        let live = Pop::new(window("Zack Recorder Preview", QUIET)?, live::WIDTH, live::HEIGHT, Place::Middle).sticky();
+        let live = Pop::new(window("Zack Recorder Preview", QUIET)?, Live::size(false).0, Live::size(false).1, Place::Middle).sticky();
         let form = window("Zack Recorder Setup", WS_EX_LAYERED | WS_EX_APPWINDOW)?;
         let form = Pop::new(form, form::WIDTH, form::HEIGHT, Place::Middle).sticky();
         for h in [live.hwnd, form.hwnd] {
@@ -1022,6 +1251,8 @@ pub fn run(a: Ask) -> Result<()> {
             area: None,
             then_pick: false,
             pull: None,
+            mouse: (0.0, 0.0),
+            ringed: RECT::default(),
             list: false,
             answers: Arc::default(),
             tracking: None,
@@ -1041,29 +1272,6 @@ pub fn run(a: Ask) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn the_camera_picture_follows_the_mouse() {
-        let s = Setup::default();
-        let hd = (1920, 1080);
-        // Pulling the picture to the right shows more of its left side.
-        let (x, y) = pulled(&s, (0.0, 0.0), hd, 20.0, 50.0);
-        assert!(x < 0.0 && y == 0.0, "nothing to move up or down without zoom: {x} {y}");
-        // One step of the mouse is one step of the picture.
-        let p = Part::crop(1920.0, 1080.0, W as f32 / s.split() as f32, 1.0, x, 0.0);
-        let middle = Part::crop(1920.0, 1080.0, W as f32 / s.split() as f32, 1.0, 0.0, 0.0);
-        assert!(((middle.x - p.x) / p.w * live::VIDEO.w - 20.0).abs() < 0.01);
-        assert_eq!(pulled(&s, (0.0, 0.0), hd, -9000.0, 0.0).0, 1.0);
-        let close = Setup { zoom: 2.0, ..s };
-        assert!(pulled(&close, (0.0, 0.0), hd, 0.0, 10.0).1 < 0.0);
-    }
-    #[test]
-    fn overlays_snap_to_the_edges_and_the_middle() {
-        let snapped = |at| snapped(at, 100.0, &[540.0], &[0.0, 1080.0]);
-        assert_eq!(snapped(545.0), (540.0, Some(540.0)));
-        assert_eq!(snapped(110.0), (100.0, Some(0.0)));
-        assert_eq!(snapped(970.0), (980.0, Some(1080.0)));
-        assert_eq!(snapped(440.0), (440.0, None), "an edge in the middle means nothing");
-    }
     #[test]
     fn a_video_can_be_moved() {
         let d = std::env::temp_dir().join(format!("zack-rec-{}", std::process::id()));

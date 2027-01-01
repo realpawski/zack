@@ -139,35 +139,22 @@ impl Gpu {
         }
     }
 
-    /// Draws camera (above) and screen (below), and `over` on top of both. `split` is the height of the camera.
-    pub fn compose(
-        &self,
-        cam: Option<(&ID2D1Bitmap1, Part, bool)>,
-        screen: Option<(&ID2D1Bitmap1, Part)>,
-        over: &[(&ID2D1Bitmap1, Part)],
-        split: f32,
-    ) -> Result<()> {
-        let (w, h) = (W as f32, H as f32);
+    /// Draws camera and screen, the last one on top, and `over` above both. For each: the part of the picture,
+    /// where it goes, and whether it is seen in the mirror.
+    pub fn compose(&self, panes: &[(&ID2D1Bitmap1, Part, Part, bool)], over: &[(&ID2D1Bitmap1, Part)]) -> Result<()> {
         // SAFETY: drawing between BeginDraw and EndDraw on the one thread that owns the context.
         unsafe {
             let c = &self.d2d;
             c.SetTarget(&self.full_bitmap);
             c.BeginDraw();
             c.Clear(Some(&D2D1_COLOR_F { r: 0.055, g: 0.05, b: 0.07, a: 1.0 }));
-            let draw = |b: &ID2D1Bitmap1, from: Part, top: f32, bottom: f32| {
-                let to = D2D_RECT_F { left: 0.0, top, right: w, bottom };
-                // Looks at all pixels when it makes a picture smaller, so small writing stays readable.
-                c.DrawBitmap(b, Some(&to), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, Some(&from.d2d()), None);
-            };
-            if let Some((b, from, mirror)) = cam {
-                if mirror {
-                    c.SetTransform(&Matrix3x2 { m11: -1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: w, m32: 0.0 });
+            for (b, from, to, mirror) in panes {
+                if *mirror {
+                    c.SetTransform(&Matrix3x2 { m11: -1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: 2.0 * to.x + to.w, m32: 0.0 });
                 }
-                draw(b, from, 0.0, split);
+                // Looks at all pixels when it makes a picture smaller, so small writing stays readable.
+                c.DrawBitmap(*b, Some(&to.d2d()), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, Some(&from.d2d()), None);
                 c.SetTransform(&Matrix3x2::identity());
-            }
-            if let Some((b, from)) = screen {
-                draw(b, from, split, h);
             }
             for (b, to) in over {
                 c.DrawBitmap(*b, Some(&to.d2d()), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);

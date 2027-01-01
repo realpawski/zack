@@ -1,5 +1,5 @@
 //! `cargo run --release --example record -- <window title> <video as camera> <pid for sound> <output.mp4> <seconds>`
-//! More words: `30`, `half`, and overlays as `<x>,<y>,<width>,<file>`.
+//! More words: `30`, `layout1` to `layout3`, `cam=<as in recorder.ini>`, `screen=…`, `mirror`, and overlays as `<x>,<y>,<width>,<file>`.
 //! Records without touching anybody's screen, camera or microphone: a window and a video stand in for them.
 use std::path::PathBuf;
 use std::time::Duration;
@@ -7,6 +7,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
 use windows::core::{HSTRING, PCWSTR};
 use zack::engine::Notify;
+use zack::rec::arrange::Pane;
 use zack::rec::screen::Source;
 use zack::rec::session::{Cmd, Session};
 use zack::rec::setup::{NONE, Over, Setup};
@@ -16,12 +17,12 @@ fn main() {
     let [title, video, pid, out, seconds, rest @ ..] = a.as_slice() else { panic!("see the first line of this file") };
     // SAFETY: NUL-terminated string.
     let window = unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(title)) }.expect("window");
-    let setup = Setup {
+    let mut setup = Setup {
         camera: if video.is_empty() { NONE.into() } else { format!("file:{video}") },
         mic: NONE.into(),
         sound_gain: 1.0,
         fps: if rest.iter().any(|r| r == "30") { 30 } else { 60 },
-        half: rest.iter().any(|r| r == "half"),
+        mirror: rest.iter().any(|r| r == "mirror"),
         over: rest
             .iter()
             .filter_map(|r| {
@@ -32,6 +33,15 @@ fn main() {
             .collect(),
         ..Default::default()
     };
+    for r in rest {
+        if let Some(i) = r.strip_prefix("layout") {
+            setup.set_layout(i.parse().unwrap());
+        } else if let Some(p) = r.strip_prefix("cam=") {
+            setup.cam = Pane::parse(p).unwrap();
+        } else if let Some(p) = r.strip_prefix("screen=") {
+            setup.screen = Pane::parse(p).unwrap();
+        }
+    }
     let s = Session::start(setup, Notify::new(HWND::default()), 0, 0);
     s.send(Cmd::Area(Some(Source::Window(window.0 as isize)), pid.parse().ok()));
     std::thread::sleep(Duration::from_millis(1500));
