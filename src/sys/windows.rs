@@ -7,7 +7,7 @@ use std::path::Path;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_FileDescription};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::*;
@@ -83,10 +83,15 @@ fn id_in(store: &IPropertyStore) -> Option<String> {
 
 /// App id and program file of the process behind a window.
 fn process_of(h: HWND) -> (Option<String>, String) {
+    let mut pid = 0;
+    // SAFETY: valid out pointer.
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    process(pid)
+}
+
+fn process(pid: u32) -> (Option<String>, String) {
     // SAFETY: the process handle is closed again; buffers are passed with their length.
     unsafe {
-        let mut pid = 0;
-        GetWindowThreadProcessId(h, Some(&mut pid));
         let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return (None, String::new()) };
         let mut b = [0u16; 1024];
         let mut n = b.len() as u32;
@@ -190,6 +195,27 @@ pub fn app_name(key: &str, exe: &str) -> String {
     let name = shell_name(&format!("shell:AppsFolder\\{key}")).or_else(|| shell_name(exe)).unwrap_or_default();
     let name = name.strip_suffix(".exe").unwrap_or(&name);
     if name.is_empty() { key.to_owned() } else { name.to_owned() }
+}
+
+/// Key, name and icon of the app a process belongs to; all empty when Windows does not tell.
+pub fn app_of(pid: u32) -> (String, String, String) {
+    let (id, exe) = process(pid);
+    let item = |path: &str| {
+        let p = wide(path);
+        // SAFETY: NUL-terminated string.
+        unsafe { SHCreateItemFromParsingName::<_, _, IShellItem2>(PCWSTR(p.as_ptr()), None) }.ok()
+    };
+    if let Some(id) = id {
+        let path = format!("shell:AppsFolder\\{id}");
+        // SAFETY: the result is freed by `take`.
+        if let Some(name) = item(&path).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }.ok().map(|n| unsafe { take(n) })) {
+            return (id, name, path);
+        }
+    }
+    // SAFETY: as above.
+    let about = item(&exe).and_then(|i| unsafe { i.GetString(&PKEY_FileDescription) }.ok().map(|n| unsafe { take(n) }));
+    let file = Path::new(&exe).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    (key_of(&exe), about.filter(|a| !a.trim().is_empty()).unwrap_or(file), exe)
 }
 
 /// How to start another window of the app.

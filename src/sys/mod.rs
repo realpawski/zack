@@ -2,6 +2,9 @@
 
 pub mod audio;
 pub mod brightness;
+pub mod clipboard;
+pub mod drag;
+pub mod notes;
 pub mod registry;
 pub mod shell;
 pub mod taskbar;
@@ -18,7 +21,7 @@ use ::windows::Win32::System::Power::*;
 use ::windows::Win32::System::WinRT::CreateStreamOverRandomAccessStream;
 use ::windows::Win32::UI::WindowsAndMessaging::*;
 use ::windows::core::w;
-use audio::{Device, Level};
+use audio::{Device, Level, Mixer, Voice};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -55,6 +58,8 @@ pub struct State {
     pub dark: bool,
     pub awake: bool,
     pub media: Option<Media>,
+    /// The programs in the mixer, as of the last `Cmd::Voices`.
+    pub voices: Vec<Voice>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -64,6 +69,11 @@ pub enum Cmd {
     Mic(f32),
     MuteOutput,
     MuteMic,
+    /// Looks at all volumes again, without the rest.
+    Voices,
+    /// Volume of one program, by its key.
+    Voice(String, f32),
+    MuteVoice(String, bool),
     Device(String),
     Wifi,
     Bluetooth,
@@ -128,6 +138,7 @@ fn run(rx: Receiver<Cmd>, again: Sender<Cmd>, state: Arc<Mutex<State>>, n: Notif
     }
     let mut art_of = (String::new(), None);
     let mut watch = MediaWatch::new(again);
+    let mut mixer = Mixer::default();
     while let Ok(c) = rx.recv() {
         let mut list = vec![c];
         list.extend(rx.try_iter());
@@ -137,12 +148,24 @@ fn run(rx: Receiver<Cmd>, again: Sender<Cmd>, state: Arc<Mutex<State>>, n: Notif
             if matches!(c, Cmd::Output(_) | Cmd::Mic(_) | Cmd::Refresh | Cmd::MediaChanged) && list[i + 1..].iter().any(same) {
                 continue;
             }
-            if *c == Cmd::MediaChanged {
-                watch.follow();
+            match c {
+                Cmd::MediaChanged => watch.follow(),
+                Cmd::Voice(k, _) if list[i + 1..].iter().any(|o| matches!(o, Cmd::Voice(l, _) if l == k)) => {}
+                Cmd::Voice(k, x) => mixer.set(k, *x),
+                Cmd::MuteVoice(k, on) => mixer.mute(k, *on),
+                c => handle(c, &state),
             }
-            handle(c, &state);
         }
-        if !list.iter().all(|c| matches!(c, Cmd::Output(_) | Cmd::Mic(_))) {
+        if list.iter().any(|c| matches!(c, Cmd::Voices | Cmd::MuteVoice(..))) {
+            let now = (audio::output(), audio::input(), mixer.list());
+            let mut s = state.lock().unwrap();
+            if now != (s.out.clone(), s.mic.clone(), s.voices.clone()) {
+                (s.out, s.mic, s.voices) = now;
+                n.send(MSG_SYSTEM);
+            }
+        }
+        let sound = |c: &Cmd| matches!(c, Cmd::Output(_) | Cmd::Mic(_) | Cmd::Voice(..) | Cmd::MuteVoice(..) | Cmd::Voices);
+        if !list.iter().all(sound) {
             refresh(&state, &mut art_of);
             n.send(MSG_SYSTEM);
         }
@@ -200,7 +223,7 @@ const THEME: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personali
 
 fn handle(c: &Cmd, state: &Mutex<State>) {
     match c {
-        Cmd::Refresh | Cmd::MediaChanged => {}
+        Cmd::Refresh | Cmd::MediaChanged | Cmd::Voices | Cmd::Voice(..) | Cmd::MuteVoice(..) => {}
         Cmd::Seek(x) => with_media(|s| s.TryChangePlaybackPositionAsync((x * 1e7) as i64)?.join()),
         Cmd::Output(x) => audio::set_output(*x),
         Cmd::Mic(x) => audio::set_input(*x),

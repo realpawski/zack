@@ -1,41 +1,124 @@
-<p align="center"><img src="assets/logo.png" width="112" alt=""></p>
-<h1 align="center">Zack</h1>
-<p align="center">Encuentra cualquier archivo antes de que termines de escribir y le da a Windows una barra de tareas más tranquila.<br>Un programa de 1,1 MB, sin permisos de administrador ni servicios en segundo plano.</p>
 <p align="center"><a href="README.md">English</a> · <a href="README.de.md">Deutsch</a> · Español · <a href="README.fr.md">Français</a></p>
 
-<p align="center"><img src="assets/bar.png" width="900" alt="La barra de tareas de Zack: tres islas de cristal con aplicaciones, música y reloj de puntos"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-es-dark.svg"><img src="assets/readme/hero-es-light.svg" width="900" alt="Zack. Encuentra tus archivos antes de que termines."></picture></p>
 
-## Qué hace
+<p align="center"><a href="../../releases/latest"><img src="assets/readme/button-es.svg" height="56" alt="Descargar para Windows"></a></p>
 
-**Buscar** (`Alt` + `Espacio`): archivos, carpetas y aplicaciones en todas las unidades. Escribe partes del nombre en cualquier orden; también cuentan las carpetas, así que `room mood` encuentra `Imágenes\Room\moodboard.jpg`. `Intro` abre, `Ctrl` + `Intro` muestra la carpeta, `Ctrl` + `C` copia la ruta y `Tab` cambia el filtro.
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-es-dark.svg"><img src="assets/readme/numbers-es-light.svg" width="900" alt="búsqueda típica: 5 ms; CPU en reposo: 0 %; todo el programa: 1,3 MB; archivos en el PC de prueba: 5,9 M"></picture></p>
 
-<p align="center"><img src="assets/search.png" width="560" alt="Ventana de búsqueda con resultados para la palabra mood"></p>
+<br>
 
-**Ajustes rápidos** (`Alt` + `Mayús` + `Espacio`): volumen, dispositivo de salida, micrófono, brillo, Wi-Fi, Bluetooth, modo oscuro, no dormir, reproductor, bloquear y apagar.
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/search-es-dark.svg"><img src="assets/readme/search-es-light.svg" height="46" alt="Busca mientras escribes"></picture></h2>
 
-**Una barra de tareas propia** (opcional): sustituye la de Windows en todos los monitores.
+<kbd>Alt</kbd> + <kbd>Espacio</kbd>  
+Archivos, carpetas y aplicaciones en todas las unidades. Escribe partes del nombre en cualquier orden; también cuentan las carpetas, así que `room mood` encuentra `Imágenes\Room\moodboard.jpg`. <kbd>Intro</kbd> abre, <kbd>Ctrl</kbd> + <kbd>Intro</kbd> muestra la carpeta, <kbd>Ctrl</kbd> + <kbd>C</kbd> copia la ruta y <kbd>Tab</kbd> cambia el filtro.
+
+<p align="center"><img src="assets/search.webp" width="820" alt="Ventana de búsqueda con resultados para la palabra mood"></p>
+
+<br>
+
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/bar-es-dark.svg"><img src="assets/readme/bar-es-light.svg" height="46" alt="Una barra propia"></picture></h2>
+
+Opcional. Sustituye la de Windows en todos los monitores.
+
+<p align="center"><img src="assets/bar.webp" alt="La barra de Zack: tres islas de cristal con aplicaciones, dos de ellas con notificaciones nuevas, y una vista previa de tres ventanas abiertas"></p>
 
 - Abajo o arriba.
 - Con espacio propio, flotando sobre las ventanas u oculta hasta que el ratón toque el borde de la pantalla.
+- Señala una aplicación y verás sus ventanas abiertas como imágenes en vivo. Haz clic en una para ir a ella o ciérrala ahí mismo.
+- Cuando una aplicación te llama, su icono salta y muestra cuántas notificaciones nuevas hay: un agente que ha terminado o un mensaje en Discord.
 - Conserva tus aplicaciones ancladas. Un clic cambia o minimiza, el botón central abre otra ventana y el derecho muestra más.
 - La tuya vuelve en cuanto la desactivas o cierras Zack, incluso si Zack termina de golpe.
 
-**La tecla Windows** (opcional) abre Zack en lugar del menú Inicio. `Win` + `E` y los demás atajos siguen funcionando.
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/panel.webp" alt="Ajustes rápidos con reloj, botones, controles y música">
+<br><br>
+<img src="assets/readme/icon-panel.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Ajustes rápidos</b><br><kbd>Alt</kbd> + <kbd>Mayús</kbd> + <kbd>Espacio</kbd><br>Volumen, dispositivo de salida, micrófono, brillo, Wi-Fi, Bluetooth, modo oscuro, no dormir, reproductor, bloquear y apagar.
+</td>
+<td width="50%" valign="top">
+<img src="assets/settings.webp" alt="Ajustes con idioma, atajos, tecla Windows y barra de tareas">
+<br><br>
+<img src="assets/readme/icon-key.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>La tecla Windows</b><br>Opcional. Abre Zack en lugar del menú Inicio. <kbd>Win</kbd> + <kbd>E</kbd> y los demás atajos siguen funcionando.
+</td>
+</tr>
+</table>
 
-**El hub**: música con portada y posición, y un temporizador. Se abre desde la barra o tocando el centro del borde superior. Desde ahí, o escribiendo su nombre en la búsqueda, llegas a:
+<br>
 
-<p align="center"><img src="assets/music.png" width="420" alt=""> <img src="assets/timer.png" width="420" alt=""></p>
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/hub-es-dark.svg"><img src="assets/readme/hub-es-light.svg" height="46" alt="El hub de arriba"></picture></h2>
 
-| | |
-|---|---|
-| **Plan semanal** | Tarjetas para cada día. Muévelas, suelta una imagen encima y marca el progreso en cuatro pasos. |
-| **Descargas** | Pega un enlace y elige la calidad o solo el sonido. *Para editar* prefiere formatos que abre cualquier editor de vídeo. |
-| **Pizarra** | Dibuja, escribe notas y añade imágenes. |
+Toca el centro del borde superior de la pantalla o ábrelo desde la barra. También puedes escribir el nombre de una página en la búsqueda.
 
-<p align="center"><img src="assets/planner.png" width="420" alt=""> <img src="assets/downloader.png" width="300" alt=""></p>
-<p align="center"><img src="assets/board.png" width="640" alt=""></p>
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/music.webp" alt="Hub con portada, controles y dos líneas de letra">
+<br><br>
+<img src="assets/readme/icon-music.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Música</b><br>Portada, posición y controles. Si activas la letra, avanza con la canción.
+</td>
+<td width="50%" valign="top">
+<img src="assets/mixer.webp" alt="Hub con controles de volumen para cinco fuentes">
+<br><br>
+<img src="assets/readme/icon-mixer.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Mezclador</b><br>Un control para cada programa que suena. Un clic en el nombre lo silencia.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/timer.webp" alt="Hub con una cuenta atrás de puntos en 25:00">
+<br><br>
+<img src="assets/readme/icon-timer.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Temporizador</b><br>5, 15, 25 o 50 minutos, o gira la rueda del ratón.
+</td>
+<td width="50%" valign="top">
+<img src="assets/list.webp" alt="Hub con cuatro tareas, una de ellas hecha">
+<br><br>
+<img src="assets/readme/icon-list.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Lista de tareas</b><br>Lo que toca hacer, en pocas palabras. Se guarda como archivo de texto en tu PC.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/clipboard.webp" alt="Hub con un texto, una imagen, un enlace y archivos copiados">
+<br><br>
+<img src="assets/readme/icon-clipboard.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Portapapeles</b><br>Los últimos 30 textos, imágenes y archivos que copiaste. Un clic los copia de nuevo.
+</td>
+<td width="50%" valign="top">
+<img src="assets/shelf.webp" alt="Hub con cuatro archivos">
+<br><br>
+<img src="assets/readme/icon-shelf.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Estante</b><br>Arrastra archivos al borde superior de la pantalla y sácalos después, a cualquier carpeta o programa.
+</td>
+</tr>
+</table>
 
-## Instalar
+<br>
+
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/tools-es-dark.svg"><img src="assets/readme/tools-es-light.svg" height="46" alt="Tres herramientas más"></picture></h2>
+
+<table>
+<tr>
+<td colspan="2" valign="top">
+<img src="assets/planner.webp" alt="Plan semanal con una columna para cada día">
+<br><br>
+<img src="assets/readme/icon-planner.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Plan semanal</b><br>Tarjetas para cada día. Muévelas, suelta una imagen encima y marca el progreso en cuatro pasos.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/downloader.webp" alt="Descargas con un vídeo, sus calidades y dos descargas">
+<br><br>
+<img src="assets/readme/icon-downloader.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Descargas</b><br>Pega un enlace y elige la calidad o solo el sonido. <em>Para editar</em> prefiere formatos que abre cualquier editor de vídeo.
+</td>
+<td width="50%" valign="top">
+<img src="assets/board.webp" alt="Pizarra con un escritorio dibujado, una nota y una imagen">
+<br><br>
+<img src="assets/readme/icon-board.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Pizarra</b><br>Dibuja, escribe notas y añade imágenes.
+</td>
+</tr>
+</table>
+
+<br>
+
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/get-es-dark.svg"><img src="assets/readme/get-es-light.svg" height="46" alt="Consigue Zack"></picture></h2>
 
 1. Descarga `ZackSetup.exe` de la [última versión](../../releases/latest).
 2. Ejecútalo y elige idioma, atajos y si Zack debe sustituir la barra de tareas. Todo se puede cambiar después.
@@ -44,15 +127,17 @@ El programa aún no está firmado, así que Windows SmartScreen puede avisar: *M
 
 **Actualizaciones.** Cuando sale una versión nueva, una pequeña ventana la ofrece. Un clic en *Actualizar ahora* la descarga, comprueba su suma y reinicia Zack con tus ajustes. Se puede desactivar en los ajustes.
 
-**Desinstalar.** Usa el botón en los ajustes de Zack o quítalo como cualquier aplicación desde la configuración de Windows; tu plan semanal y tu pizarra se quedan en `%APPDATA%\Zack`.
+**Desinstalar.** Usa el botón en los ajustes de Zack o quítalo como cualquier aplicación desde la configuración de Windows; tu plan semanal, tu pizarra, tu lista y tu estante se quedan en `%APPDATA%\Zack`.
 
 ¿Sin instalar nada? `zack-portable.exe` funciona desde cualquier carpeta. Requiere Windows 10 u 11 de 64 bits. Idiomas: inglés, alemán, español y francés.
 
-<p align="center"><img src="assets/settings.png" width="400" alt="Ajustes con idioma, atajos y barra de tareas"> <img src="assets/panel.png" width="300" alt="Ajustes rápidos con reloj, botones, controles y reproductor"></p>
+<br>
 
-## Conviene saber
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/know-es-dark.svg"><img src="assets/readme/know-es-light.svg" height="46" alt="Conviene saber"></picture></h2>
 
-- **Privacidad.** Sin telemetría. Zack solo se conecta cuando buscas en la web, usas las descargas o dejas que busque actualizaciones: una vez al día pregunta a GitHub el número de la última versión, sin enviar nada sobre ti ni tu PC. La opción de la tecla Windows comprueba una sola cosa: si se pulsó sola. No se guarda nada; mira [`winkey.rs`](src/sys/winkey.rs).
+- **Privacidad.** Sin telemetría. Zack solo se conecta cuando buscas en la web, usas las descargas, activas las letras o dejas que busque actualizaciones. Para eso pregunta una vez al día a GitHub el número de la última versión, sin enviar nada sobre ti ni tu PC. La opción de la tecla Windows comprueba una sola cosa: si se pulsó sola. No se guarda nada; mira [`winkey.rs`](src/sys/winkey.rs). Para los números de los iconos, Zack lee qué programa envió una notificación, nunca su contenido; puedes desactivarlo.
+- **Las letras** vienen desactivadas. Mientras están activas, el título, el artista y la duración de la canción que suena se envían a [lrclib.net](https://lrclib.net), una base de datos libre de letras.
+- **El historial del portapapeles** solo está en memoria y desaparece al cerrar Zack. Omite lo que los gestores de contraseñas marcan como secreto y se puede desactivar.
 - **La tecla Windows** sigue abriendo el menú Inicio mientras haya delante un programa ejecutado como administrador.
 - **Los iconos de otros programas** (junto al reloj de Windows) se quedan en la barra de Windows. La flecha pequeña de Zack la muestra un momento.
 - **Las descargas** necesitan [yt-dlp](https://github.com/yt-dlp/yt-dlp), que no está incluido; un botón lo instala con winget. Descarga solo lo que tengas permitido.

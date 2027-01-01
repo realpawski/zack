@@ -9,6 +9,7 @@ pub mod loader;
 pub mod menu;
 pub mod news;
 pub mod panel;
+pub mod peek;
 mod pictures;
 pub mod planner;
 pub mod pop;
@@ -18,6 +19,8 @@ pub mod settings;
 
 use crate::config::{self, Config, Pin};
 use crate::engine::{Engine, MSG_IMAGES, MSG_NEWS, MSG_RESULTS, MSG_STATUS, MSG_SYSTEM, MSG_UPDATE, Notify, Target};
+use crate::sys::clipboard::Clipboard;
+use crate::sys::drag::{self, Dropped};
 use crate::sys::winkey::WinKey;
 use crate::sys::{self, State, System, taskbar};
 use crate::text::{set_lang, t, wide};
@@ -30,6 +33,7 @@ use loader::Loader;
 use menu::{Item, Menu, Tip};
 use news::News;
 use panel::Panel;
+use peek::Peek;
 use planner::Planner;
 use pop::{Place, Pop, Space};
 use search::Search;
@@ -48,6 +52,9 @@ use windows::core::{PCWSTR, Result, w};
 
 const MSG_TRAY: u32 = WM_APP + 10;
 const MSG_DEACTIVATED: u32 = WM_APP + 11;
+const MSG_DRAG: u32 = WM_APP + 14;
+/// Files were dragged to the edge of the screen.
+const MSG_FILES: u32 = WM_APP + 15;
 /// Sent by a second copy of the program: wParam 0 search, 1 quick settings, 2 quit, 3 settings.
 pub const MSG_COMMAND: u32 = WM_APP + 12;
 pub const MSG_APPBAR: u32 = WM_APP + 13;
@@ -64,6 +71,10 @@ const TIMER_GLASS: usize = 6;
 const TIMER_WINDOWS: usize = 7;
 const TIMER_SOUND: usize = 8;
 const TIMER_UPDATE: usize = 9;
+/// The next line of the lyrics is due.
+const TIMER_LINE: usize = 10;
+/// The mouse has rested on an icon in the bar.
+const TIMER_PEEK: usize = 11;
 
 const HOT_SEARCH: i32 = 1;
 const HOT_PANEL: i32 = 2;
@@ -76,6 +87,8 @@ pub struct Ctx {
     pub engine: Arc<Engine>,
     pub system: System,
     pub config: Config,
+    /// `None` while the user does not want it.
+    pub clipboard: Option<Clipboard>,
     pub timer: Cell<Countdown>,
     pub caret_on: Cell<bool>,
 }
@@ -86,18 +99,20 @@ pub enum Which {
     Panel,
     Settings,
     Hub,
-    /// The hub with its timer page in front.
-    Timer,
+    /// The hub with this page in front.
+    Page(Page),
     Planner,
     Loader,
     Board,
     Menu,
     Tip,
+    /// The open windows of an app in the bar.
+    Peek,
     /// A newer version is there.
     News,
 }
 impl Which {
-    const WINDOWS: [Which; 10] = [
+    const WINDOWS: [Which; 11] = [
         Which::Search,
         Which::Panel,
         Which::Settings,
@@ -107,14 +122,15 @@ impl Which {
         Which::Board,
         Which::Menu,
         Which::Tip,
+        Which::Peek,
         Which::News,
     ];
     pub fn icon(self) -> char {
         match self {
             Which::Panel => '\u{E9E9}',
             Which::Settings => '\u{E713}',
-            Which::Hub => '\u{EC4F}',
-            Which::Timer => '\u{E916}',
+            Which::Hub => Page::Music.icon(),
+            Which::Page(p) => p.icon(),
             Which::Planner => '\u{E787}',
             Which::Loader => '\u{E896}',
             Which::Board => '\u{EE56}',
@@ -155,6 +171,8 @@ pub enum Do {
     Timer,
     Menu(Vec<Item>, Place),
     Act(Act),
+    /// The user pulls this file out of the window.
+    Drag(String),
     /// Installer only: the choices, and whether to start with Windows.
     Install(Box<Config>, bool),
 }
@@ -218,6 +236,7 @@ struct Views {
     board: Board,
     menu: Menu,
     tip: Tip,
+    peek: Peek,
     news: News,
 }
 impl Views {
@@ -226,12 +245,13 @@ impl Views {
             Which::Search => &mut self.search,
             Which::Panel => &mut self.panel,
             Which::Settings => &mut self.settings,
-            Which::Hub | Which::Timer => &mut self.hub,
+            Which::Hub | Which::Page(_) => &mut self.hub,
             Which::Planner => &mut self.planner,
             Which::Loader => &mut self.loader,
             Which::Board => &mut self.board,
             Which::Menu => &mut self.menu,
             Which::Tip => &mut self.tip,
+            Which::Peek => &mut self.peek,
             Which::News => &mut self.news,
         }
     }
@@ -255,6 +275,10 @@ struct App {
     last_mouse: LPARAM,
     high_surrogate: u16,
     hub_left: Option<Instant>,
+    /// Dropped right on the edge of the screen.
+    dropped: Dropped,
+    /// The file that is being pulled out of the shelf.
+    dragged: Option<String>,
     outcome: Option<(Config, bool)>,
 }
 
@@ -286,6 +310,9 @@ impl App {
             c.finish();
             p.present();
         }
+        if w == Which::Hub {
+            self.timer(TIMER_LINE, self.views.hub.next_line(&self.ctx));
+        }
     }
     fn paint_bar(&mut self) {
         if let Some(b) = &mut self.bar {
@@ -298,10 +325,15 @@ impl App {
     }
 
     fn open(&mut self, w: Which) {
-        if w == Which::Timer || w == Which::Hub {
-            self.views.hub.page = if w == Which::Timer { Page::Timer } else { Page::Music };
+        let page = match w {
+            Which::Page(p) => Some(p),
+            Which::Hub if self.ctx.timer.get().active => Some(Page::Timer),
+            _ => None, // the hub stays where it was
+        };
+        let w = if page.is_some() { Which::Hub } else { w };
+        if let Some(p) = page {
+            self.views.hub.turn_to(&self.ctx, p);
         }
-        let w = if w == Which::Timer { Which::Hub } else { w };
         // Popups replace each other; ordinary windows stay.
         for o in self.views.open() {
             if o != w && !self.views.get(o).pop().sticky {
@@ -332,10 +364,13 @@ impl App {
         let typing = open.iter().any(|w| self.views.get(*w).typing());
         self.timer(TIMER_BLINK, typing.then_some(530));
         let ticking = open.iter().any(|w| {
-            !matches!(w, Which::Search | Which::Menu | Which::Tip | Which::Settings | Which::Board | Which::Planner | Which::News)
+            use Which::*;
+            !matches!(w, Search | Menu | Tip | Peek | Settings | Board | Planner | News)
         });
         self.timer(TIMER_SECOND, (ticking || self.ctx.timer.get().running()).then_some(1000));
-        let watch = self.bar.as_ref().is_some_and(|b| b.needs_watching()) || (self.views.hub.hovering && self.views.hub.pop.is_open());
+        let watch = self.bar.as_ref().is_some_and(|b| b.needs_watching())
+            || (self.views.hub.hovering && self.views.hub.pop.is_open())
+            || self.views.peek.pop.is_open();
         self.timer(TIMER_WATCH, watch.then_some(120));
     }
 
@@ -382,8 +417,15 @@ impl App {
             }
             busy |= more;
         }
-        busy |= self.bar.as_mut().is_some_and(|b| b.animate());
+        if let Some(b) = &mut self.bar {
+            busy |= b.animate();
+            if b.hopping() {
+                b.paint(&self.ctx);
+                busy = true;
+            }
+        }
         if !busy {
+            self.views.peek.settle();
             self.timer(TIMER_ANIMATE, None);
         }
     }
@@ -429,6 +471,7 @@ impl App {
             }
             Do::Settings(c) => {
                 self.apply(*c);
+                self.timer(TIMER_ANIMATE, Some(10));
                 self.paint(w);
             }
             Do::Menu(items, at) => {
@@ -438,10 +481,19 @@ impl App {
                 self.open(Which::Menu);
             }
             Do::Act(a) => {
-                if w == Which::Menu {
+                if w == Which::Menu || (w == Which::Peek && matches!(a, Act::Front(_))) {
                     self.close(w);
                 }
                 self.act(a);
+            }
+            Do::Drag(file) => {
+                self.dragged = Some(file);
+                // Windows takes over the mouse until the button is released, so this has to wait
+                // until nobody is using `APP`.
+                // SAFETY: our own window.
+                unsafe {
+                    let _ = PostMessageW(Some(self.main), MSG_DRAG, WPARAM(0), LPARAM(0));
+                }
             }
             Do::Install(c, autostart) => {
                 self.outcome = Some((*c, autostart));
@@ -494,6 +546,53 @@ impl App {
             && b.refresh(&self.ctx)
         {
             b.paint(&self.ctx);
+        }
+        self.renew_peek();
+    }
+
+    // ---- preview of open windows ----
+
+    /// Shows the windows of the app that the mouse points at.
+    fn peek(&mut self) {
+        self.timer(TIMER_PEEK, None);
+        let busy = |w: &Which| !matches!(w, Which::Tip | Which::Peek);
+        if self.views.open().into_iter().any(|w| busy(&w) && !self.views.get(w).pop().sticky) {
+            return;
+        }
+        let Some((key, at)) = self.bar.as_ref().and_then(|b| b.pointed(&self.ctx)) else { return };
+        if !self.views.peek.pop.is_open() || self.views.peek.key != key {
+            self.fill_peek(&key, at);
+        }
+    }
+    fn fill_peek(&mut self, key: &str, at: Place) {
+        let Some(b) = &self.bar else { return };
+        let (cards, icon, space) = (b.cards(key), b.icon_of(key), b.space());
+        if cards.is_empty() {
+            return self.close(Which::Peek);
+        }
+        self.views.peek.show(&self.ctx.gfx, key, cards, icon, at, space);
+        let hwnd = self.views.peek.pop.hwnd;
+        self.paint(Which::Peek);
+        show(hwnd, false);
+        self.timer(TIMER_ANIMATE, Some(10));
+        self.schedule();
+    }
+    /// Windows were opened, closed or renamed while their preview is on screen.
+    fn renew_peek(&mut self) {
+        let Some(b) = self.bar.as_ref().filter(|_| self.views.peek.pop.is_open()) else { return };
+        let key = self.views.peek.key.clone();
+        let cards = b.cards(&key);
+        match self.views.peek.renew(&cards) {
+            Some(true) => self.paint(Which::Peek),
+            Some(false) => {}
+            None => {
+                let peek = &self.views.peek;
+                // The icon may have moved as well.
+                let over = || b.pointed(&self.ctx).filter(|p| p.0 == key).map(|p| p.1);
+                let at = peek.place_for(cards.len()).or_else(over).unwrap_or(peek.pop.place);
+                self.fill_peek(&key, at);
+                self.views.peek.hold();
+            }
         }
     }
 
@@ -557,10 +656,19 @@ impl App {
         self.schedule();
     }
 
+    /// Switching it off forgets everything.
+    fn apply_clipboard(&mut self) {
+        let on = self.ctx.config.clipboard;
+        if on != self.ctx.clipboard.is_some() {
+            self.ctx.clipboard = on.then(|| Clipboard::start(Notify::new(self.main)));
+        }
+    }
+
     fn apply_notch(&mut self) {
         // SAFETY: windows of this thread.
         unsafe {
             self.notch.drain(..).for_each(|h| {
+                drag::unwatch(h);
                 let _ = DestroyWindow(h);
             });
             let c = &self.ctx.config;
@@ -574,6 +682,7 @@ impl App {
                 let _ = SetLayeredWindowAttributes(h, COLORREF(0), 1, LWA_ALPHA);
                 let x = (r.left + r.right - w) / 2;
                 let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, r.top, w, 2, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                drag::watch(h, Notify::new(self.main), MSG_FILES, self.dropped.clone());
                 self.notch.push(h);
             }
         }
@@ -584,6 +693,11 @@ impl App {
         let new = self.ctx.config.clone();
         set_lang(new.lang);
         let _ = config::save(&new);
+        self.views.settings.draft = new.clone();
+        self.apply_clipboard();
+        if self.views.hub.pop.is_open() {
+            self.views.hub.refresh(&self.ctx);
+        }
         self.register_keys();
         if !old.updates && new.updates {
             update::ask_again_in(0);
@@ -597,6 +711,9 @@ impl App {
             self.views.settings.draft.pins = self.ctx.config.pins.clone();
         } else {
             self.apply_notch();
+            if let Some(b) = &mut self.bar {
+                b.watch_notes(&self.ctx, self.main);
+            }
             self.paint_bar();
         }
     }
@@ -626,7 +743,7 @@ impl App {
                 let _ = PlaySoundW(w!("Notification.Looping.Alarm"), None, SND_ALIAS | SND_ASYNC);
             }
             self.timer(TIMER_SOUND, Some(6000)); // ends the sound
-            self.open(Which::Timer);
+            self.open(Which::Page(Page::Timer));
         }
         if timer.active {
             self.paint_bar();
@@ -648,11 +765,28 @@ impl App {
                 let _ = GetCursorPos(&mut p);
                 let _ = GetWindowRect(self.views.hub.pop.hwnd, &mut r);
             }
-            let inside = p.x > r.left && p.x < r.right && p.y < r.bottom && p.y >= r.top;
+            let hub = &self.views.hub.pop;
+            let tall = hub.canvas.as_ref().map_or(0.0, |c| (hub.height + 2.0 * MARGIN) * c.scale) as i32;
+            let inside = p.x > r.left && p.x < r.right && p.y < r.top + tall && p.y >= r.top;
             if inside {
                 self.hub_left = None;
             } else if self.hub_left.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(350) {
                 self.close(Which::Hub);
+            }
+        }
+        if self.views.peek.pop.is_open() {
+            let mut p = POINT::default();
+            let mut r = RECT::default();
+            // SAFETY: valid out pointers.
+            unsafe {
+                let _ = GetCursorPos(&mut p);
+                let _ = GetWindowRect(self.views.peek.pop.hwnd, &mut r);
+            }
+            let inside = p.x > r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
+            let peek = &mut self.views.peek;
+            let on_icon = self.bar.as_ref().and_then(|b| b.pointed(&self.ctx)).is_some_and(|b| b.0 == peek.key);
+            if peek.is_over(inside || on_icon) {
+                self.close(Which::Peek);
             }
         }
         self.schedule();
@@ -666,6 +800,8 @@ impl App {
             FLASH => {
                 if b.flash(hwnd) {
                     b.paint(&self.ctx);
+                    self.timer(TIMER_ANIMATE, Some(10));
+                    self.renew_peek();
                 }
             }
             HSHELL_WINDOWCREATED
@@ -697,8 +833,7 @@ impl App {
             if msg == WM_MOUSEMOVE && !self.views.hub.pop.is_open() && sys::windows::fullscreen_monitor().is_none() {
                 self.views.hub.hovering = true;
                 self.hub_left = None;
-                let page = if self.ctx.timer.get().active { Which::Timer } else { Which::Hub };
-                self.open(page);
+                self.open(Which::Hub);
             }
             return false;
         }
@@ -717,6 +852,8 @@ impl App {
                 if unsafe { GetForegroundWindow() }.0 as usize != w.0
                     && let Some(v) = self.views.find(HWND(w.0 as *mut _))
                     && !self.views.get(v).pop().sticky
+                    && v != Which::Peek
+                // goes away with the mouse
                 {
                     self.close(v);
                 }
@@ -751,6 +888,15 @@ impl App {
                     b.paint(&self.ctx);
                 }
             }
+            MSG_FILES => {
+                let files = std::mem::take(&mut *self.dropped.lock().unwrap());
+                if !self.views.hub.pop.is_open() {
+                    self.views.hub.hovering = true;
+                    self.hub_left = None;
+                    self.open(Which::Page(Page::Files));
+                }
+                self.with(Which::Hub, |v, c| v.on_drop(c, files, 0.0, 0.0));
+            }
             // Never in front of a game or a film: the next look is an hour away.
             MSG_UPDATE if sys::windows::fullscreen_monitor().is_some() => update::ask_again_in(0),
             MSG_UPDATE => self.open(Which::News),
@@ -765,6 +911,7 @@ impl App {
                     && b.on_news(&self.ctx)
                 {
                     b.paint(&self.ctx);
+                    self.timer(TIMER_ANIMATE, Some(10));
                 }
             }
             WM_TIMER => match w.0 {
@@ -790,6 +937,8 @@ impl App {
                     }
                 }
                 TIMER_UPDATE => self.look_for_updates(),
+                TIMER_LINE => self.paint(Which::Hub), // which sets the timer for the next one
+                TIMER_PEEK => self.peek(),
                 TIMER_WINDOWS => {
                     self.timer(TIMER_WINDOWS, None);
                     self.refresh_bar();
@@ -857,6 +1006,7 @@ impl App {
             WM_MOUSEMOVE | WM_MOUSELEAVE => {
                 let at = (msg == WM_MOUSEMOVE).then_some(l);
                 let (paint, tip) = b.on_move(&self.ctx, i, at);
+                let on_windows = b.pointed(&self.ctx).is_some();
                 if at.is_some() {
                     self.track(hwnd)
                 } else {
@@ -864,6 +1014,15 @@ impl App {
                 }
                 if paint {
                     self.close(Which::Tip);
+                    // From one icon to the next there is no wait.
+                    match on_windows {
+                        true if self.views.peek.pop.is_open() => self.peek(),
+                        true => self.timer(TIMER_PEEK, Some(300)),
+                        false => self.timer(TIMER_PEEK, None),
+                    }
+                    if tip.is_some() {
+                        self.close(Which::Peek);
+                    }
                     if let Some((text, at)) = tip.filter(|_| !self.views.menu.pop.is_open()) {
                         let space = self.space();
                         let tip = &mut self.views.tip;
@@ -896,6 +1055,8 @@ impl App {
             _ => return false,
         };
         self.close(Which::Tip);
+        self.close(Which::Peek);
+        self.timer(TIMER_PEEK, None);
         match d {
             Do::Open(o) if o != Which::Menu => {
                 let sticky = self.views.get(o).pop().sticky;
@@ -1046,6 +1207,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 tray_menu(hwnd);
                 return LRESULT(0);
             }
+            MSG_DRAG => {
+                let file = APP.with(|a| a.try_borrow_mut().ok()?.as_mut()?.dragged.take());
+                if let Some(f) = file {
+                    let _ = ReleaseCapture();
+                    drag::drag_out(&f);
+                }
+                return LRESULT(0);
+            }
             MSG_COMMAND if w.0 == 2 => {
                 PostQuitMessage(0);
                 return LRESULT(0);
@@ -1189,12 +1358,13 @@ fn make_views(main: HWND, config: &Config, setup: bool, window: &dyn Fn(&str, bo
         search: Search::new(popup("Zack Search", search::WIDTH, search::HEIGHT, Place::Middle)?),
         panel: Panel::new(popup("Zack Panel", panel::WIDTH, panel::MAX_HEIGHT, Place::Corner)?),
         settings: Settings::new(normal("Zack Settings", settings::WIDTH, settings::HEIGHT)?, config.clone(), setup),
-        hub: Hub::new(popup("Zack Hub", hub::WIDTH, hub::HEIGHT, Place::Top)?),
+        hub: Hub::new(popup("Zack Hub", hub::WIDTH, hub::HEIGHT, Place::Top)?, n),
         planner: Planner::new(normal("Zack Planner", planner::WIDTH, planner::HEIGHT)?, n),
         loader: Loader::new(normal("Zack Downloader", loader::WIDTH, loader::HEIGHT)?, n),
         board: Board::new(normal("Zack Board", board::WIDTH, board::HEIGHT)?, n),
         menu: Menu::new(popup("Zack Menu", 200.0, 200.0, Place::Middle)?),
         tip: Tip::new(popup("Zack Tip", 200.0, 32.0, Place::Middle)?),
+        peek: Peek::new(popup("Zack Windows", 236.0, 186.0, Place::Middle)?),
         news: News::new(popup("Zack Update", news::WIDTH, news::HEIGHT, Place::Corner)?.sticky(), n),
     })
 }
@@ -1229,6 +1399,7 @@ pub fn run(start: Start) -> Result<Option<(Config, bool)>> {
                 ..Default::default()
             });
         }
+        peek::register(module);
         // The installer must not be mistaken for the running program.
         let class = if setup { POP_CLASS } else { MAIN_CLASS };
         let main = CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("Zack"), WS_POPUP, 0, 0, 0, 0, None, None, Some(module), None)?;
@@ -1250,7 +1421,13 @@ pub fn run(start: Start) -> Result<Option<(Config, bool)>> {
             let kind = if normal { WS_EX_APPWINDOW } else { WS_EX_TOOLWINDOW | WS_EX_TOPMOST };
             create_window(title, WS_EX_LAYERED | kind)
         })?;
-        for h in [views.planner.pop.hwnd, views.board.pop.hwnd] {
+        // Closing a window from its preview must not take the focus from what the user is doing.
+        SetWindowLongPtrW(
+            views.peek.pop.hwnd,
+            GWL_EXSTYLE,
+            GetWindowLongPtrW(views.peek.pop.hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE.0 as isize,
+        );
+        for h in [views.planner.pop.hwnd, views.board.pop.hwnd, views.hub.pop.hwnd] {
             DragAcceptFiles(h, true);
         }
         let mut app = App {
@@ -1260,6 +1437,7 @@ pub fn run(start: Start) -> Result<Option<(Config, bool)>> {
                 engine: engine.clone(),
                 system: System::start(Notify::new(main)),
                 config,
+                clipboard: None,
                 timer: Cell::default(),
                 caret_on: Cell::new(true),
             },
@@ -1271,10 +1449,14 @@ pub fn run(start: Start) -> Result<Option<(Config, bool)>> {
             last_mouse: LPARAM(0),
             high_surrogate: 0,
             hub_left: None,
+            dropped: Dropped::default(),
+            dragged: None,
             outcome: None,
         };
 
         if !setup {
+            drag::init();
+            app.apply_clipboard();
             let (s, p) = app.register_keys();
             app.apply_win_key();
             app.apply_bar();

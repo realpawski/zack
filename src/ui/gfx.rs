@@ -14,7 +14,8 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IStream};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IStream, STREAM_SEEK_END, STREAM_SEEK_SET};
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow};
 use windows::core::{BOOL, HSTRING, PCWSTR, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -257,6 +258,11 @@ fn luma(p: &[u8]) -> f32 {
 
 /// A light, friendly version of the strongest colour behind the window.
 fn accent_of(px: &[u8]) -> Color {
+    vivid(px).unwrap_or(rgba(0.50, 0.90, 1.0, 1.0))
+}
+
+/// The strongest colour of a picture, unless it is more or less grey.
+pub fn vivid(px: &[u8]) -> Option<Color> {
     let (mut r, mut g, mut b, mut sum) = (0.0, 0.0, 0.0, 0.0f32);
     for p in px.chunks_exact(4) {
         let (hi, lo) = (p[0].max(p[1]).max(p[2]) as f32, p[0].min(p[1]).min(p[2]) as f32);
@@ -266,17 +272,16 @@ fn accent_of(px: &[u8]) -> Color {
         b += p[0] as f32 * k;
         sum += k;
     }
-    let default = rgba(0.50, 0.90, 1.0, 1.0);
     if sum / ((px.len() / 4).max(1) as f32) < 120.0 {
-        return default;
+        return None;
     }
     let (r, g, b) = (r / sum, g / sum, b / sum);
     let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
     if hi - lo < 1.0 {
-        return default;
+        return None;
     }
     let f = |c: f32| 1.0 - (hi - c) / (hi - lo) * 0.45;
-    rgba(f(r), f(g), f(b), 1.0)
+    Some(rgba(f(r), f(g), f(b), 1.0))
 }
 
 unsafe fn dib(screen: HDC, w: i32, h: i32) -> Option<(HDC, HBITMAP, HGDIOBJ, *mut u8)> {
@@ -313,6 +318,33 @@ pub fn decode(s: &IStream, max: u32) -> Option<Image> {
         let mut pixels = vec![0u8; (w * h * 4) as usize];
         conv.CopyPixels(std::ptr::null(), w * 4, &mut pixels).ok()?;
         Some(Image { width: w, height: h, pixels })
+    }
+}
+
+/// Turns any picture file into a PNG.
+pub fn encode_png(file: &[u8]) -> Option<Vec<u8>> {
+    // SAFETY: plain COM calls; the stream grows as needed and is read back at its final size.
+    unsafe {
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let from = SHCreateMemStream(Some(file))?;
+        let picture = wic.CreateDecoderFromStream(&from, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?.GetFrame(0).ok()?;
+        let to = SHCreateMemStream(None)?;
+        let e = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null()).ok()?;
+        e.Initialize(&to, WICBitmapEncoderNoCache).ok()?;
+        let mut frame = None;
+        e.CreateNewFrame(&mut frame, std::ptr::null_mut()).ok()?;
+        let frame = frame?;
+        frame.Initialize(None).ok()?;
+        frame.WriteSource(&picture, std::ptr::null()).ok()?;
+        frame.Commit().ok()?;
+        e.Commit().ok()?;
+        let mut size = 0u64;
+        to.Seek(0, STREAM_SEEK_END, Some(&mut size)).ok()?;
+        to.Seek(0, STREAM_SEEK_SET, None).ok()?;
+        let mut v = vec![0u8; size as usize];
+        let mut got = 0;
+        to.Read(v.as_mut_ptr() as *mut _, v.len() as u32, Some(&mut got)).ok().ok()?;
+        (got as usize == v.len()).then_some(v)
     }
 }
 
@@ -473,6 +505,11 @@ impl Canvas {
         let a = self.accent;
         let edge = r.inset(0.5);
         self.gradient(edge, radius, rgba(a.r, a.g, a.b, 0.55), white(0.10), Some(1.0));
+    }
+
+    /// Coloured light that rises from the lower edge.
+    pub fn glow(&self, r: Rect, radius: f32, c: Color, strength: f32) {
+        self.gradient(r, radius, rgba(c.r, c.g, c.b, 0.0), rgba(c.r, c.g, c.b, strength), None);
     }
 
     /// Vertical gradient, filled or as an outline.

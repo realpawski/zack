@@ -1,10 +1,13 @@
 //! Volume, microphone and output device.
 
+use super::windows::app_of;
+use std::collections::HashMap;
+use windows::Win32::Foundation::S_OK;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::*;
-use windows::core::{GUID, HRESULT, IUnknown, PCWSTR, Result, interface};
+use windows::core::{GUID, HRESULT, IUnknown, Interface, PCWSTR, Result, interface};
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Level {
@@ -159,5 +162,85 @@ pub fn select_output(id: &str) {
                 let _ = p.set_default_endpoint(PCWSTR(id.as_ptr()), role);
             }
         }
+    }
+}
+
+/// A program that plays sound, with all its streams taken together.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Voice {
+    /// Empty for the sounds of Windows itself.
+    pub key: String,
+    pub name: String,
+    /// What the shell finds its icon under.
+    pub icon: String,
+    pub value: f32,
+    pub muted: bool,
+}
+
+type Stream = (u32, ISimpleAudioVolume);
+
+/// The volume of every single program.
+#[derive(Default)]
+pub struct Mixer {
+    /// Key, name and icon by process, because asking takes a while.
+    known: HashMap<u32, (String, String, String)>,
+}
+
+impl Mixer {
+    /// Process 0 stands for the sounds of Windows.
+    fn streams() -> Result<Vec<Stream>> {
+        // SAFETY: plain COM calls.
+        unsafe {
+            let d = devices()?.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
+            let all = d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)?.GetSessionEnumerator()?;
+            let one = |i| -> Option<Stream> {
+                let c: IAudioSessionControl2 = all.GetSession(i).ok()?.cast().ok()?;
+                if c.GetState().ok()? == AudioSessionStateExpired {
+                    return None;
+                }
+                let pid = if c.IsSystemSoundsSession() == S_OK { 0 } else { c.GetProcessId().ok()? };
+                Some((pid, c.cast().ok()?))
+            };
+            Ok((0..all.GetCount()?).filter_map(one).filter(|s| s.0 != std::process::id()).collect())
+        }
+    }
+
+    pub fn list(&mut self) -> Vec<Voice> {
+        let streams = Self::streams().unwrap_or_default();
+        self.known.retain(|pid, _| streams.iter().any(|s| s.0 == *pid));
+        let mut v: Vec<Voice> = Vec::new();
+        for (pid, volume) in streams {
+            let (key, name, icon) =
+                if pid == 0 { Default::default() } else { self.known.entry(pid).or_insert_with(|| app_of(pid)).clone() };
+            if (pid != 0 && key.is_empty()) || v.iter().any(|v| v.key == key) {
+                continue;
+            }
+            // SAFETY: plain COM calls.
+            let (Ok(value), Ok(muted)) = (unsafe { volume.GetMasterVolume() }, unsafe { volume.GetMute() }) else { continue };
+            v.push(Voice { key, name, icon, value, muted: muted.as_bool() });
+        }
+        v.sort_by_key(|v| (v.key.is_empty(), v.name.to_lowercase()));
+        v
+    }
+
+    fn each(&self, key: &str, f: impl Fn(&ISimpleAudioVolume)) {
+        for (pid, volume) in Self::streams().unwrap_or_default() {
+            if if pid == 0 { key.is_empty() } else { self.known.get(&pid).is_some_and(|k| k.0 == key) } {
+                f(&volume);
+            }
+        }
+    }
+    pub fn set(&self, key: &str, x: f32) {
+        // SAFETY: plain COM calls.
+        self.each(key, |v| unsafe {
+            let _ = v.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
+            let _ = v.SetMute(false, std::ptr::null());
+        });
+    }
+    pub fn mute(&self, key: &str, on: bool) {
+        // SAFETY: plain COM calls.
+        self.each(key, |v| unsafe {
+            let _ = v.SetMute(on, std::ptr::null());
+        });
     }
 }

@@ -8,7 +8,7 @@ use crate::update::Version;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub const WIDTH: f32 = 600.0;
-pub const HEIGHT: f32 = 754.0;
+pub const HEIGHT: f32 = 900.0;
 const PAD: f32 = 26.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -20,7 +20,10 @@ enum Hot {
     Bar,
     Position(usize),
     Mode(usize),
+    Marks,
     Notch,
+    Clipboard,
+    Lyrics,
     Autostart,
     Updates,
     Rebuild,
@@ -74,9 +77,12 @@ impl Settings {
         v.push((Hot::Bar, toggle(Self::BAR)));
         chips(Self::BAR + 52.0, &[t("Bottom"), t("Top")], &Hot::Position, &mut v);
         chips(Self::BAR + 98.0, &[t("Own space"), t("Over windows"), t("Only at the edge")], &Hot::Mode, &mut v);
+        v.push((Hot::Marks, toggle(Self::BAR + 144.0)));
         v.push((Hot::Notch, toggle(Self::MORE)));
-        v.push((Hot::Autostart, toggle(Self::MORE + 50.0)));
-        v.push((Hot::Updates, toggle(Self::MORE + 96.0)));
+        v.push((Hot::Clipboard, toggle(Self::MORE + 48.0)));
+        v.push((Hot::Lyrics, toggle(Self::MORE + 96.0)));
+        v.push((Hot::Autostart, toggle(Self::MORE + 144.0)));
+        v.push((Hot::Updates, toggle(Self::MORE + 188.0)));
         let label = if self.setup { t("Install") } else { t("Done") };
         let w = (g.measure(label, 15.0, 600) + 56.0).max(130.0);
         v.push((Hot::Done, rect(right - w, HEIGHT - 66.0, w, 42.0)));
@@ -93,7 +99,7 @@ impl Settings {
     const LANG: f32 = 74.0;
     const KEYS: f32 = 160.0;
     const BAR: f32 = 348.0;
-    const MORE: f32 = 530.0;
+    const MORE: f32 = 584.0;
 
     fn key_label(&self, i: usize) -> String {
         if self.recording == Some(i) {
@@ -185,7 +191,10 @@ impl View for Settings {
             Hot::Bar => d.bar = !d.bar,
             Hot::Position(i) => d.bar_top = i == 1,
             Hot::Mode(i) => d.bar_mode = MODES[i],
+            Hot::Marks => d.marks = !d.marks,
             Hot::Notch => d.notch = !d.notch,
+            Hot::Clipboard => d.clipboard = !d.clipboard,
+            Hot::Lyrics => d.lyrics = !d.lyrics,
             Hot::Autostart => {
                 self.autostart = !self.autostart;
                 if !self.setup {
@@ -238,11 +247,16 @@ impl View for Settings {
         label(Self::BAR, t("Replace the Windows taskbar"), t("Yours comes back the moment you switch this off or quit Zack."), false);
         label(Self::BAR + 52.0, t("Position"), "", !d.bar);
         label(Self::BAR + 98.0, t("Behaviour"), "", !d.bar);
+        let about = t("A number on the icon. Zack sees who sent something, never what it says.");
+        label(Self::BAR + 144.0, t("Show new notifications"), about, !d.bar);
         head(Self::MORE, t("More"));
         label(Self::MORE, t("Hub at the upper edge"), t("Touch the top middle of the screen for music, timer and tools."), false);
-        label(Self::MORE + 50.0, t("Start with Windows"), "", false);
+        let about = t("Kept in memory only. Leaves out what password managers mark as secret.");
+        label(Self::MORE + 48.0, t("Clipboard history"), about, false);
+        label(Self::MORE + 96.0, t("Song lyrics"), t("Sends title, artist and length of the song to lrclib.net."), false);
+        label(Self::MORE + 144.0, t("Start with Windows"), "", false);
         let about = format!("{} {}", t("Asks before it installs anything. This is version"), Version::own());
-        label(Self::MORE + 96.0, t("Look for updates"), &about, false);
+        label(Self::MORE + 188.0, t("Look for updates"), &about, false);
 
         for (hot, r) in self.spots(g) {
             let hover = self.hot == Some(hot);
@@ -277,7 +291,10 @@ impl View for Settings {
                 Hot::Bar => toggle(d.bar),
                 Hot::Position(i) => chip((i == 1) == d.bar_top, if i == 0 { t("Bottom") } else { t("Top") }, !d.bar),
                 Hot::Mode(i) => chip(MODES[i] == d.bar_mode, [t("Own space"), t("Over windows"), t("Only at the edge")][i], !d.bar),
+                Hot::Marks => toggle(d.marks && d.bar),
                 Hot::Notch => toggle(d.notch),
+                Hot::Clipboard => toggle(d.clipboard),
+                Hot::Lyrics => toggle(d.lyrics),
                 Hot::Autostart => toggle(self.autostart),
                 Hot::Updates => toggle(d.updates),
                 Hot::Done => {

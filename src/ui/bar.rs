@@ -1,11 +1,14 @@
 //! Zack's own taskbar: three small islands of glass on every monitor.
 
 use super::gfx::*;
+use super::hub::Page;
 use super::menu::{Item, SEPARATOR, item};
+use super::peek::Card;
 use super::pop::{behind, scale_of};
 use super::{Act, Ctx, Do, MSG_APPBAR, Place, Which, create_window};
 use crate::config::{BarMode, Pin};
 use crate::engine::{Image, MSG_NEWS, Notify};
+use crate::sys::notes::{Calls, Note, Notes};
 use crate::sys::taskbar::Away;
 use crate::sys::windows::{Window, Windows, app_name, fullscreen_monitor, icon, launch_of};
 use crate::sys::{Cmd, State, shell};
@@ -27,6 +30,8 @@ pub const STRIP: f32 = 56.0;
 const ISLAND: f32 = 44.0;
 const GAP: f32 = 6.0;
 const SLOT: f32 = 46.0;
+/// How long an icon hops when its app calls.
+const HOP: f32 = 0.9;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hot {
@@ -67,6 +72,11 @@ struct Group {
     pinned: bool,
     windows: Vec<Window>,
 }
+impl Group {
+    fn sent(&self, n: &Note) -> bool {
+        n.is_from(&self.key, &self.name)
+    }
+}
 
 struct Info {
     name: String,
@@ -95,6 +105,10 @@ pub struct Bar {
     seen: Vec<isize>,
     recent: HashMap<String, isize>,
     flashing: HashSet<isize>,
+    /// `None` while the user does not want it.
+    notes: Option<Notes>,
+    calls: Calls,
+    hops: HashMap<String, Instant>,
     front: isize,
     infos: HashMap<String, Info>,
     asked: HashSet<String>,
@@ -160,6 +174,9 @@ impl Bar {
             seen: vec![],
             recent: HashMap::new(),
             flashing: HashSet::new(),
+            notes: None,
+            calls: Calls::default(),
+            hops: HashMap::new(),
             front: 0,
             infos: HashMap::new(),
             asked: HashSet::new(),
@@ -168,9 +185,18 @@ impl Bar {
             state: c.system.state.lock().unwrap().clone(),
             peeked: None,
         };
+        b.watch_notes(c, main);
         b.build(c)?;
         c.system.send(Cmd::Refresh);
         Ok(b)
+    }
+
+    /// Starts or stops counting notifications, as the settings say.
+    pub fn watch_notes(&mut self, c: &Ctx, main: HWND) {
+        if c.config.marks != self.notes.is_some() {
+            self.calls = Calls::default();
+            self.notes = c.config.marks.then(|| Notes::start(Notify::new(main))).flatten();
+        }
     }
 
     /// One bar per monitor. Also called when monitors come and go.
@@ -280,13 +306,66 @@ impl Bar {
         let look = |g: &[Group]| -> Vec<(String, String, Vec<isize>)> {
             g.iter().map(|g| (g.key.clone(), g.name.clone(), g.windows.iter().map(|w| w.hwnd).collect())).collect()
         };
-        let changed = look(&groups) != look(&self.groups) || front != self.front;
+        let moved = front != self.front;
+        let mut changed = look(&groups) != look(&self.groups) || moved;
         (self.groups, self.front) = (groups, front);
+        changed |= self.look_at_front();
+        // The user may have cleared some in the notification centre.
+        if let Some(n) = self.notes.as_ref().filter(|_| moved && self.calls.count(|_| true) > 0) {
+            n.look_again();
+        }
         changed
     }
 
     pub fn flash(&mut self, hwnd: isize) -> bool {
-        hwnd != self.front && self.flashing.insert(hwnd)
+        let new = hwnd != self.front && self.flashing.insert(hwnd);
+        if new && let Some(g) = self.groups.iter().find(|g| g.windows.iter().any(|w| w.hwnd == hwnd)) {
+            self.hops.insert(g.key.clone(), Instant::now());
+        }
+        new
+    }
+    /// What the app in front has sent needs no mark. Returns true when there was one.
+    fn look_at_front(&mut self) -> bool {
+        let Some(g) = self.groups.iter().find(|g| g.windows.iter().any(|w| w.hwnd == self.front)) else { return false };
+        let any = self.calls.count(|n| g.sent(n)) > 0;
+        self.calls.seen(|n| g.sent(n));
+        any
+    }
+    fn take_notes(&mut self) -> bool {
+        let Some(list) = self.notes.as_ref().and_then(Notes::take) else { return false };
+        let new = self.calls.update(list, Instant::now());
+        self.look_at_front();
+        for g in self.groups.iter().filter(|g| new.iter().any(|n| g.sent(n)) && self.calls.count(|n| g.sent(n)) > 0) {
+            self.hops.insert(g.key.clone(), Instant::now());
+        }
+        true
+    }
+    /// True while an icon hops and the bar has to be drawn again and again.
+    pub fn hopping(&mut self) -> bool {
+        self.hops.retain(|_, t| t.elapsed().as_secs_f32() < HOP + 0.05);
+        !self.hops.is_empty()
+    }
+    /// Notifications of apps that are not in the bar.
+    fn others(&self) -> usize {
+        self.calls.count(|n| !self.groups.iter().any(|g| g.sent(n)))
+    }
+
+    /// The app with open windows that the mouse points at, and where its preview belongs.
+    pub fn pointed(&self, c: &Ctx) -> Option<(String, Place)> {
+        let (i, n) = self.wins.iter().enumerate().find_map(|(i, w)| match w.hot {
+            Some(Hot::App(n)) => Some((i, n)),
+            _ => None,
+        })?;
+        let g = self.groups.get(n).filter(|g| !g.windows.is_empty())?;
+        let r = self.layout(c, &self.wins[i]).spots.into_iter().find(|s| s.0 == Hot::App(n))?.1;
+        Some((g.key.clone(), self.anchor(i, r)))
+    }
+    pub fn cards(&self, key: &str) -> Vec<Card> {
+        let of = self.groups.iter().filter(|g| g.key == key).flat_map(|g| &g.windows);
+        of.map(|w| Card { hwnd: w.hwnd, title: w.title.clone(), calls: self.flashing.contains(&w.hwnd) }).collect()
+    }
+    pub fn icon_of(&self, key: &str) -> Option<Arc<Image>> {
+        self.infos.get(key)?.icon.clone()
     }
     pub fn forget(&mut self, hwnd: isize) {
         self.windows.forget(hwnd);
@@ -295,6 +374,7 @@ impl Bar {
     /// Names and icons that have arrived.
     pub fn on_news(&mut self, c: &Ctx) -> bool {
         let list = std::mem::take(&mut *self.answers.lock().unwrap());
+        let noted = self.take_notes();
         let any = !list.is_empty();
         for (k, i) in list {
             self.wins.iter_mut().for_each(|w| {
@@ -305,7 +385,7 @@ impl Bar {
         if any {
             self.refresh(c);
         }
-        any
+        any || noted
     }
     pub fn on_state(&mut self, s: State) {
         self.state = s;
@@ -558,11 +638,8 @@ impl Bar {
             let text = match h {
                 Hot::Zack => t("Search").to_owned(),
                 Hot::Hub => t("Hub").to_owned(),
-                Hot::App(n) => match self.groups[n].windows.as_slice() {
-                    [one] => one.title.clone(),
-                    [] => self.groups[n].name.clone(),
-                    many => format!("{} ({})", self.groups[n].name, many.len()),
-                },
+                Hot::App(n) if self.groups[n].windows.is_empty() => self.groups[n].name.clone(),
+                Hot::App(_) => return None, // its windows are shown instead
                 Hot::Icons => t("Icons of other programs").to_owned(),
                 Hot::Status => t("Quick settings").to_owned(),
                 Hot::Clock => t("Week planner").to_owned(),
@@ -579,15 +656,20 @@ impl Bar {
         let Some((hot, _)) = self.hit(c, i, l) else { return Do::Nothing };
         match hot {
             Hot::Zack => Do::Open(Which::Search),
-            Hot::Hub | Hot::Media => Do::Open(Which::Hub),
-            Hot::Timer => Do::Open(Which::Timer),
+            Hot::Hub => Do::Open(Which::Hub),
+            Hot::Media => Do::Open(Which::Page(Page::Music)),
+            Hot::Timer => Do::Open(Which::Page(Page::Timer)),
             Hot::Play => {
                 c.system.send(Cmd::PlayPause);
                 Do::Nothing
             }
             Hot::Status => Do::Open(Which::Panel),
             Hot::Clock => Do::Open(Which::Planner),
-            Hot::Bell => Do::Act(Act::Notifications),
+            Hot::Bell => {
+                let groups = &self.groups;
+                self.calls.seen(|n| !groups.iter().any(|g| g.sent(n)));
+                Do::Act(Act::Notifications)
+            }
             Hot::Icons => Do::Act(Act::Peek),
             Hot::App(n) => {
                 let g = &self.groups[n];
@@ -758,7 +840,12 @@ impl Bar {
                     let d = rect(r.x + 14.0 + used + 10.0, r.y, r.w - used - 24.0, r.h);
                     c.text(g, &short_date(&now), d, 13.0, 500, white(0.72), Align::Left);
                 }
-                Hot::Bell => c.icon(g, '\u{EA8F}', rect(r.x - 2.0, r.y, r.w, r.h), 15.0, white(0.85)),
+                Hot::Bell => {
+                    c.icon(g, '\u{EA8F}', rect(r.x - 2.0, r.y, r.w, r.h), 15.0, white(0.85));
+                    if self.others() > 0 {
+                        c.dot(r.x + r.w / 2.0 + 4.0, r.y + 15.5, 4.0, c.accent);
+                    }
+                }
             }
         }
         c.finish();
@@ -767,16 +854,32 @@ impl Bar {
     fn draw_app(&self, gfx: &Gfx, c: &Canvas, w: &Win, g: &Group, r: Rect, hover: bool) {
         let active = g.windows.iter().any(|w| w.hwnd == self.front);
         let calls = g.windows.iter().any(|w| self.flashing.contains(&w.hwnd));
+        let sent = self.calls.count(|n| g.sent(n));
         let back = rect(r.x + (r.w - 38.0) / 2.0, r.y + 3.0, 38.0, 38.0);
         if calls {
             c.fill(back, 12.0, rgba(c.accent.r, c.accent.g, c.accent.b, 0.35));
         } else if active || hover {
             c.fill(back, 12.0, white(if active { 0.17 } else { 0.10 } + if hover && active { 0.05 } else { 0.0 }));
         }
-        let pic = rect(r.x + (r.w - 25.0) / 2.0, r.y + 7.5, 25.0, 25.0);
+        // Two little jumps, the second one lower.
+        let t = self.hops.get(&g.key).map_or(1.0, |t| (t.elapsed().as_secs_f32() / HOP).min(1.0));
+        let lift = (t * std::f32::consts::TAU).sin().abs() * (1.0 - t) * 9.0;
+        let pic = rect(r.x + (r.w - 25.0) / 2.0, r.y + 7.5 - lift, 25.0, 25.0);
         match w.icons.get(&g.key) {
             Some(b) => c.icon_picture(b, pic),
             None => c.icon(gfx, '\u{ECAA}', pic, 18.0, white(0.6)),
+        }
+        if sent > 0 {
+            let text = if sent > 9 { "9+".to_owned() } else { sent.to_string() };
+            let w = if sent > 9 { 21.0 } else { 16.0 };
+            let m = rect(pic.right() + 6.0 - w, pic.y - 4.0, w, 16.0);
+            c.fill(m.inset(-2.0), 10.0, INK);
+            c.fill(m, 8.0, c.accent);
+            c.text(gfx, &text, m, 10.5, 700, INK, Align::Center);
+        } else if calls {
+            let (x, y) = (pic.right() - 1.0, pic.y + 2.0);
+            c.dot(x, y, 6.5, INK);
+            c.dot(x, y, 4.5, c.accent);
         }
         // One mark per window, a longer one for the app in front.
         let n = g.windows.len().min(3);
@@ -790,9 +893,9 @@ impl Bar {
     }
 
     /// Made-up content for screenshots: draws the bar into `c`.
-    pub(super) fn demo(x: &Ctx, c: &Canvas, state: State, apps: &[(&str, usize)], icons: &dyn Fn(&str) -> Option<ID2D1Bitmap>) {
+    pub(super) fn demo(x: &Ctx, c: &Canvas, state: State, apps: &[(&str, usize, usize)], icons: &dyn Fn(&str) -> Option<ID2D1Bitmap>) {
         let window = |key: &str, n: usize| Window { hwnd: n as isize, title: key.into(), key: key.into(), exe: String::new() };
-        let groups = apps.iter().enumerate().map(|(i, (key, n))| Group {
+        let groups = apps.iter().enumerate().map(|(i, (key, n, _))| Group {
             key: key.to_string(),
             name: key.to_string(),
             open: String::new(),
@@ -815,6 +918,14 @@ impl Bar {
             left: None,
             registered: false,
         };
+        let note = |a: &(&str, usize, usize), i: usize| Note {
+            id: a.0.as_bytes()[0] as u32 * 100 + i as u32,
+            app: a.0.into(),
+            name: String::new(),
+        };
+        let mut calls = Calls::default();
+        calls.update(vec![], Instant::now());
+        calls.update(apps.iter().flat_map(|a| (0..a.2).map(move |i| note(a, i))).collect(), Instant::now());
         let b = std::mem::ManuallyDrop::new(Bar {
             wins: vec![],
             away: Away::nothing(),
@@ -826,6 +937,9 @@ impl Bar {
             seen: vec![],
             recent: HashMap::new(),
             flashing: HashSet::new(),
+            notes: None,
+            calls,
+            hops: HashMap::new(),
             front: 1,
             infos: HashMap::new(),
             asked: HashSet::new(),

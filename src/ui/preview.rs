@@ -4,7 +4,8 @@ use super::*;
 use crate::engine::{Image, Results, Row};
 use crate::index::Kind;
 use crate::sys::Media;
-use crate::sys::audio::{Device, Level};
+use crate::sys::audio::{Device, Level, Voice};
+use crate::sys::clipboard::Content;
 
 pub struct Shot {
     pub name: &'static str,
@@ -28,6 +29,16 @@ fn art(seed: u32) -> Image {
     Image { width: N, height: N, pixels: px.collect() }
 }
 
+fn clips() -> Vec<Content> {
+    let i = art(6);
+    vec![
+        Content::Text("Meet at the north entrance, 18:30".into()),
+        Content::Picture { png: Arc::default(), width: 1920, height: 1080, small: Arc::new(i) },
+        Content::Text("https://github.com/realpawski/zack".into()),
+        Content::Files(vec!["C:\\floor plan.pdf".into(), "C:\\lamp.png".into()]),
+    ]
+}
+
 /// `wallpaper` returns BGR for a position between 0 and 1.
 pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<Shot>> {
     let gfx = Gfx::new()?;
@@ -46,13 +57,14 @@ pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<
     };
     let shot = |name, c: &Canvas| Shot { name, width: c.w as u32, height: c.h as u32, pixels: c.pixels() };
     let none = HWND::default();
-    let config = Config { win_key: true, bar: true, notch: true, ..Default::default() };
+    let config = Config { win_key: true, bar: true, notch: true, lyrics: true, ..Default::default() };
     let mut views = make_views(none, &config, false, &|_, _| Ok(none))?;
     let ctx = Ctx {
         gfx,
         engine: Engine::idle(none),
         system: System::start(Notify::new(none)),
         config: config.clone(),
+        clipboard: Some(Clipboard::demo(clips())),
         timer: Cell::default(),
         caret_on: Cell::new(true),
     };
@@ -64,6 +76,7 @@ pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<
         c.finish();
         out.push(shot(name, c));
     };
+    (views.peek.pop.width, views.peek.pop.max_height) = peek::Peek::size_for(3);
     for w in Which::WINDOWS {
         let p = views.get(w).pop_mut();
         p.canvas = Some(canvas(&ctx.gfx, p.width, p.max_height, MARGIN)?);
@@ -97,6 +110,7 @@ pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<
         seen: None,
         art: Some(Arc::new(art(3))),
     };
+    let voices = [("Browser", 0.45), ("Games", 0.3), ("Music", 0.8)];
     let state = State {
         battery: Some((80, false)),
         out: level("Headphones", 0.62),
@@ -111,18 +125,37 @@ pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<
         dark: true,
         awake: false,
         media: Some(media),
+        voices: voices
+            .map(|(name, value)| Voice { key: name.into(), name: name.into(), icon: name.into(), value, muted: value == 0.3 })
+            .into(),
     };
     views.panel.on_state(&ctx, state.clone());
     take("panel", &mut views.panel);
     views.settings.installed = true;
+    views.settings.draft.lyrics = false; // as it comes
     take("settings", &mut views.settings);
     views.news.demo("0.3.0");
     take("update", &mut views.news);
 
     views.hub.on_state(&ctx, state.clone());
+    let files = ["moodboard final.jpg", "floor plan.pdf", "lamp.png", "rain loop.wav"];
+    let files: Vec<_> = files.into_iter().zip(5..).map(|(f, i)| (f, art(i))).collect();
+    let apps: Vec<_> = voices.iter().zip([2, 8, 3]).map(|(v, i)| (v.0, art(i))).collect();
+    let words = [(60.0, "Petals on the window, counting every drop"), (68.0, "we were never in a hurry anyway"), (75.0, "")];
+    let tasks = [(false, "Water the plants"), (false, "Send Mia the photos"), (true, "Pick a lamp"), (false, "Book the train")];
+    views.hub.demo(&words, &tasks, &files, &apps);
     take("music", &mut views.hub);
-    views.hub.page = Page::Timer;
-    take("timer", &mut views.hub);
+    for (name, page) in [
+        ("mixer", Page::Mixer),
+        ("timer", Page::Timer),
+        ("list", Page::List),
+        ("clipboard", Page::Clips),
+        ("shelf", Page::Files),
+        ("more", Page::More),
+    ] {
+        views.hub.turn_to(&ctx, page);
+        take(name, &mut views.hub);
+    }
 
     let week = [
         (0, 4, "Desk tour"),
@@ -152,10 +185,13 @@ pub fn shots(scale: f32, wallpaper: impl Fn(f32, f32) -> [u8; 3]) -> Result<Vec<
     views.board.demo(&board, &art);
     take("board", &mut views.board);
 
+    views.peek.demo(&["Pictures", "Floor plans", "Room ideas"], &art(98), &[art(4), art(11), art(9)]);
+    take("windows", &mut views.peek);
+
     let c = canvas(&ctx.gfx, 1440.0, bar::STRIP + 6.0, 0.0)?;
     let mut c = c;
     c.shadow = 5.0;
-    let apps = [("a", 1), ("b", 3), ("c", 0), ("d", 1), ("e", 0), ("f", 1)];
+    let apps = [("a", 1, 0), ("b", 3, 0), ("c", 0, 0), ("d", 1, 3), ("e", 0, 0), ("f", 1, 1)];
     Bar::demo(&ctx, &c, state, &apps, &|k| {
         let i = art(k.as_bytes()[0] as u32);
         c.upload(i.width, i.height, &i.pixels)

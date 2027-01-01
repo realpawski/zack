@@ -1,41 +1,124 @@
-<p align="center"><img src="assets/logo.png" width="112" alt=""></p>
-<h1 align="center">Zack</h1>
-<p align="center">Findet jede Datei, bevor du fertig getippt hast, und gibt Windows eine ruhigere Taskleiste.<br>Ein Programm mit 1,1 MB, keine Adminrechte, kein Hintergrunddienst.</p>
 <p align="center"><a href="README.md">English</a> · Deutsch · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a></p>
 
-<p align="center"><img src="assets/bar.png" width="900" alt="Zacks Taskleiste: drei Inseln aus Glas mit Apps, Musik und Punktmatrix-Uhr"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-de-dark.svg"><img src="assets/readme/hero-de-light.svg" width="900" alt="Zack. Findet jede Datei, bevor du fertig tippst."></picture></p>
 
-## Was es kann
+<p align="center"><a href="../../releases/latest"><img src="assets/readme/button-de.svg" height="56" alt="Für Windows laden"></a></p>
 
-**Suche** (`Alt` + `Leertaste`): Dateien, Ordner und Apps auf allen Laufwerken. Tippe Teile des Namens in beliebiger Reihenfolge; auch die Ordner darüber zählen, `room mood` findet also `Bilder\Room\moodboard.jpg`. `Enter` öffnet, `Strg` + `Enter` zeigt den Ordner, `Strg` + `C` kopiert den Pfad, `Tab` wechselt den Filter.
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/numbers-de-dark.svg"><img src="assets/readme/numbers-de-light.svg" width="900" alt="typische Suche: 5 ms; CPU im Leerlauf: 0 %; das ganze Programm: 1,3 MB; Dateien auf dem Test-PC: 5,9 M"></picture></p>
 
-<p align="center"><img src="assets/search.png" width="560" alt="Suchfenster mit Treffern für das Wort mood"></p>
+<br>
 
-**Schnelleinstellungen** (`Alt` + `Umschalt` + `Leertaste`): Lautstärke, Ausgabegerät, Mikrofon, Helligkeit, WLAN, Bluetooth, dunkler Modus, wach bleiben, Mediensteuerung, Sperren und Ausschalten.
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/search-de-dark.svg"><img src="assets/readme/search-de-light.svg" height="46" alt="Suchen beim Tippen"></picture></h2>
 
-**Eigene Taskleiste** (wenn du willst): ersetzt die Windows-Taskleiste auf allen Monitoren.
+<kbd>Alt</kbd> + <kbd>Leertaste</kbd>  
+Dateien, Ordner und Apps auf allen Laufwerken. Tippe Teile des Namens in beliebiger Reihenfolge; auch die Ordner darüber zählen, `room mood` findet also `Bilder\Room\moodboard.jpg`. <kbd>Enter</kbd> öffnet, <kbd>Strg</kbd> + <kbd>Enter</kbd> zeigt den Ordner, <kbd>Strg</kbd> + <kbd>C</kbd> kopiert den Pfad, <kbd>Tab</kbd> wechselt den Filter.
+
+<p align="center"><img src="assets/search.webp" width="820" alt="Suchfenster mit Treffern für das Wort mood"></p>
+
+<br>
+
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/bar-de-dark.svg"><img src="assets/readme/bar-de-light.svg" height="46" alt="Eine eigene Taskleiste"></picture></h2>
+
+Wenn du willst. Ersetzt die Windows-Taskleiste auf allen Monitoren.
+
+<p align="center"><img src="assets/bar.webp" alt="Zacks Taskleiste: drei gläserne Inseln mit Apps, zwei davon mit neuen Benachrichtigungen, und einer Vorschau von drei offenen Fenstern"></p>
 
 - Unten oder oben.
 - Mit eigenem Platz, schwebend über deinen Fenstern oder versteckt, bis die Maus den Bildschirmrand berührt.
+- Zeig auf eine App und du siehst ihre offenen Fenster als Live-Bilder. Ein Klick wechselt dorthin, oder du schließt das Fenster gleich da.
+- Meldet sich eine App, hüpft ihr Symbol und zeigt, wie viele Benachrichtigungen neu sind: ein Agent, der fertig ist, oder eine Nachricht in Discord.
 - Übernimmt deine angehefteten Apps. Klick wechselt oder minimiert, Mittelklick öffnet ein neues Fenster, Rechtsklick zeigt mehr.
 - Deine alte kommt sofort zurück, wenn du sie ausschaltest oder Zack beendest, selbst wenn Zack abgeschossen wird.
 
-**Die Windows-Taste** öffnet auf Wunsch Zack statt des Startmenüs. `Win` + `E` und alle anderen Kürzel gehen weiter.
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/panel.webp" alt="Schnelleinstellungen mit Uhr, Schaltern, Reglern und Musik">
+<br><br>
+<img src="assets/readme/icon-panel.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Schnelleinstellungen</b><br><kbd>Alt</kbd> + <kbd>Umschalt</kbd> + <kbd>Leertaste</kbd><br>Lautstärke, Ausgabegerät, Mikrofon, Helligkeit, WLAN, Bluetooth, dunkler Modus, wach bleiben, Mediensteuerung, Sperren und Ausschalten.
+</td>
+<td width="50%" valign="top">
+<img src="assets/settings.webp" alt="Einstellungen mit Sprache, Tastenkürzeln, Windows-Taste und Taskleiste">
+<br><br>
+<img src="assets/readme/icon-key.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Die Windows-Taste</b><br>Wenn du willst. Öffnet Zack statt des Startmenüs. <kbd>Win</kbd> + <kbd>E</kbd> und alle anderen Kürzel gehen weiter.
+</td>
+</tr>
+</table>
 
-**Der Hub**: Musik mit Cover und Position, dazu ein Timer. Er öffnet sich über die Taskleiste oder wenn du oben die Mitte des Bildschirms berührst. Von dort, oder indem du den Namen in die Suche tippst, kommst du zu:
+<br>
 
-<p align="center"><img src="assets/music.png" width="420" alt=""> <img src="assets/timer.png" width="420" alt=""></p>
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/hub-de-dark.svg"><img src="assets/readme/hub-de-light.svg" height="46" alt="Der Hub oben am Rand"></picture></h2>
 
-| | |
-|---|---|
-| **Wochenplan** | Karten für jeden Tag. Verschieben, Bild daraufziehen, Fortschritt in vier Schritten abhaken. |
-| **Downloader** | Link einfügen, Qualität oder nur den Ton wählen. *Für den Schnitt* bevorzugt Formate, die jedes Schnittprogramm öffnet. |
-| **Board** | Skizzieren, Notizen schreiben, Bilder ablegen. |
+Berühre oben die Mitte des Bildschirms oder öffne ihn über die Taskleiste. Du kannst auch den Namen einer Seite in die Suche tippen.
 
-<p align="center"><img src="assets/planner.png" width="420" alt=""> <img src="assets/downloader.png" width="300" alt=""></p>
-<p align="center"><img src="assets/board.png" width="640" alt=""></p>
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/music.webp" alt="Hub mit Cover, Steuerung und zwei Zeilen Songtext">
+<br><br>
+<img src="assets/readme/icon-music.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Musik</b><br>Cover, Position und Steuerung. Schaltest du den Songtext ein, läuft er mit.
+</td>
+<td width="50%" valign="top">
+<img src="assets/mixer.webp" alt="Hub mit Lautstärkereglern für fünf Quellen">
+<br><br>
+<img src="assets/readme/icon-mixer.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Mixer</b><br>Ein Regler für jedes Programm, das Ton macht. Ein Klick auf den Namen schaltet es stumm.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/timer.webp" alt="Hub mit einem Countdown aus Punkten bei 25:00">
+<br><br>
+<img src="assets/readme/icon-timer.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Timer</b><br>5, 15, 25 oder 50 Minuten, oder dreh am Mausrad.
+</td>
+<td width="50%" valign="top">
+<img src="assets/list.webp" alt="Hub mit vier Aufgaben, eine davon erledigt">
+<br><br>
+<img src="assets/readme/icon-list.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>To-do-Liste</b><br>Kurz notiert, was ansteht. Liegt als einfache Textdatei auf deinem PC.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/clipboard.webp" alt="Hub mit kopiertem Text, Bild, Link und Dateien">
+<br><br>
+<img src="assets/readme/icon-clipboard.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Zwischenablage</b><br>Die letzten 30 Texte, Bilder und Dateien, die du kopiert hast. Ein Klick kopiert sie wieder.
+</td>
+<td width="50%" valign="top">
+<img src="assets/shelf.webp" alt="Hub mit vier Dateien">
+<br><br>
+<img src="assets/readme/icon-shelf.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Ablage</b><br>Zieh Dateien an den oberen Bildschirmrand und hol sie später heraus, in jeden Ordner und jedes Programm.
+</td>
+</tr>
+</table>
 
-## Installieren
+<br>
+
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/tools-de-dark.svg"><img src="assets/readme/tools-de-light.svg" height="46" alt="Drei weitere Werkzeuge"></picture></h2>
+
+<table>
+<tr>
+<td colspan="2" valign="top">
+<img src="assets/planner.webp" alt="Wochenplan mit einer Spalte für jeden Tag">
+<br><br>
+<img src="assets/readme/icon-planner.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Wochenplan</b><br>Karten für jeden Tag. Verschieben, Bild daraufziehen, Fortschritt in vier Schritten abhaken.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/downloader.webp" alt="Downloader mit einem Video, seinen Qualitäten und zwei Downloads">
+<br><br>
+<img src="assets/readme/icon-downloader.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Downloader</b><br>Link einfügen, Qualität oder nur den Ton wählen. <em>Für den Schnitt</em> bevorzugt Formate, die jedes Schnittprogramm öffnet.
+</td>
+<td width="50%" valign="top">
+<img src="assets/board.webp" alt="Board mit skizziertem Schreibtisch, Notiz und Bild">
+<br><br>
+<img src="assets/readme/icon-board.svg" width="34" align="absmiddle" alt=""> &nbsp;<b>Board</b><br>Skizzieren, Notizen schreiben, Bilder ablegen.
+</td>
+</tr>
+</table>
+
+<br>
+
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/get-de-dark.svg"><img src="assets/readme/get-de-light.svg" height="46" alt="Zack holen"></picture></h2>
 
 1. Lade `ZackSetup.exe` von der [neuesten Version](../../releases/latest).
 2. Starte sie und wähle Sprache, Tastenkürzel und ob Zack die Taskleiste ersetzen soll. Alles lässt sich später ändern.
@@ -44,15 +127,17 @@ Das Programm ist noch nicht signiert, daher warnt Windows SmartScreen eventuell:
 
 **Updates.** Gibt es eine neue Version, bietet ein kleines Fenster sie an. Ein Klick auf *Jetzt aktualisieren* lädt sie, vergleicht die Prüfsumme und startet Zack mit deinen Einstellungen neu. In den Einstellungen lässt sich das abschalten.
 
-**Deinstallieren.** Über den Knopf in Zacks Einstellungen oder wie jede andere App in den Windows-Einstellungen; Wochenplan und Board bleiben in `%APPDATA%\Zack`.
+**Deinstallieren.** Über den Knopf in Zacks Einstellungen oder wie jede andere App in den Windows-Einstellungen; Wochenplan, Board, Liste und Ablage bleiben in `%APPDATA%\Zack`.
 
 Lieber ohne Installation? `zack-portable.exe` läuft von überall. Braucht Windows 10 oder 11, 64 Bit. Sprachen: Englisch, Deutsch, Spanisch, Französisch.
 
-<p align="center"><img src="assets/settings.png" width="400" alt="Einstellungen mit Sprache, Tastenkürzeln und Taskleiste"> <img src="assets/panel.png" width="300" alt="Schnelleinstellungen mit Uhr, Schaltern, Reglern und Mediensteuerung"></p>
+<br>
 
-## Gut zu wissen
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/know-de-dark.svg"><img src="assets/readme/know-de-light.svg" height="46" alt="Gut zu wissen"></picture></h2>
 
-- **Privatsphäre.** Keine Telemetrie. Zack geht nur online, wenn du im Web suchst, den Downloader benutzt oder nach Updates suchen lässt: Dann fragt es einmal am Tag bei GitHub nach der neuesten Versionsnummer und schickt nichts über dich oder deinen PC mit. Für die Windows-Taste prüft eine Tastaturabfrage genau eine Sache: wurde sie allein gedrückt. Nichts wird gespeichert, siehe [`winkey.rs`](src/sys/winkey.rs).
+- **Privatsphäre.** Keine Telemetrie. Zack geht nur online, wenn du im Web suchst, den Downloader benutzt, Songtexte einschaltest oder nach Updates suchen lässt. Für Updates fragt es einmal am Tag bei GitHub nach der neuesten Versionsnummer und schickt nichts über dich oder deinen PC mit. Für die Windows-Taste prüft eine Tastaturabfrage genau eine Sache: wurde sie allein gedrückt. Nichts wird gespeichert, siehe [`winkey.rs`](src/sys/winkey.rs). Für die Zahlen an den Symbolen liest Zack, welches Programm eine Benachrichtigung geschickt hat, nie deren Inhalt; das kannst du abschalten.
+- **Songtexte** sind anfangs aus. Solange sie an sind, gehen Titel, Künstler und Länge des laufenden Lieds an [lrclib.net](https://lrclib.net), eine freie Songtext-Datenbank.
+- **Der Zwischenablage-Verlauf** liegt nur im Arbeitsspeicher und ist weg, wenn du Zack beendest. Er lässt weg, was Passwortmanager als geheim markieren, und lässt sich abschalten.
 - **Die Windows-Taste** öffnet weiter das Startmenü, solange ein Programm mit Adminrechten vorne ist.
 - **Symbole anderer Programme** (neben der Windows-Uhr) bleiben in der Windows-Taskleiste. Der kleine Pfeil in Zacks Leiste zeigt sie kurz an.
 - **Der Downloader** braucht [yt-dlp](https://github.com/yt-dlp/yt-dlp), das nicht enthalten ist; ein Knopf installiert es mit winget. Lade nur, was du laden darfst.

@@ -35,10 +35,16 @@ pub struct Config {
     pub bar: bool,
     pub bar_top: bool,
     pub bar_mode: BarMode,
+    /// Shows on the icons in the bar which programs have sent a notification.
+    pub marks: bool,
     /// Opens the hub when the mouse touches the middle of the upper edge.
     pub notch: bool,
     /// Looks for a newer version once a day.
     pub updates: bool,
+    /// Remembers what was copied, in memory only.
+    pub clipboard: bool,
+    /// Asks lrclib.net for the lyrics of the current song.
+    pub lyrics: bool,
     pub web_search: String,
     /// `None` until the bar was used for the first time.
     pub pins: Option<Vec<Pin>>,
@@ -54,8 +60,11 @@ impl Default for Config {
             bar: false,
             bar_top: false,
             bar_mode: BarMode::Reserve,
+            marks: true,
             notch: false,
             updates: true,
+            clipboard: true,
+            lyrics: false,
             web_search: "https://duckduckgo.com/?q=".into(),
             pins: None,
         }
@@ -107,15 +116,18 @@ fn render(c: &Config) -> String {
         "; Zack settings. Everything here can also be changed in the settings window.\r\n\
          ; Keys: alt, ctrl, shift, win + a-z, 0-9, f1-f12, space\r\n\
          language = {}\r\nsearch_hotkey = {}\r\npanel_hotkey = {}\r\nwindows_key = {}\r\n\
-         bar = {}\r\nbar_position = {}\r\n; reserve, overlap or hide\r\nbar_mode = {mode}\r\nnotch = {}\r\nupdates = {}\r\nweb_search = {}\r\n",
+         bar = {}\r\nbar_position = {}\r\n; reserve, overlap or hide\r\nbar_mode = {mode}\r\nmarks = {}\r\nnotch = {}\r\nupdates = {}\r\nclipboard = {}\r\nlyrics = {}\r\nweb_search = {}\r\n",
         c.lang.code(),
         c.search_hotkey,
         c.panel_hotkey,
         yes(c.win_key),
         yes(c.bar),
         if c.bar_top { "top" } else { "bottom" },
+        yes(c.marks),
         yes(c.notch),
         yes(c.updates),
+        yes(c.clipboard),
+        yes(c.lyrics),
         c.web_search
     );
     if let Some(pins) = &c.pins {
@@ -147,7 +159,10 @@ fn parse(s: &str) -> Config {
                     _ => BarMode::Reserve,
                 }
             }
+            "marks" => c.marks = on,
             "notch" => c.notch = on,
+            "clipboard" => c.clipboard = on,
+            "lyrics" => c.lyrics = on,
             "updates" => c.updates = on,
             // Only real web addresses: this string is handed to the shell.
             "web_search" if v.starts_with("https://") || v.starts_with("http://") => c.web_search = v,

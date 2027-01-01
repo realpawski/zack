@@ -7,6 +7,7 @@ use crate::index::{self, Filter, Index, Kind, scan};
 use crate::sys::shell;
 use crate::text::t;
 use crate::ui::Which;
+use crate::ui::hub::Page;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
@@ -108,11 +109,15 @@ pub struct Engine {
 pub const MAX_ROWS: usize = 60;
 
 /// Zack's own windows can be found like any app, in the language of the user or in English.
-fn tools() -> [(&'static str, &'static str, Which); 7] {
+fn tools() -> [(&'static str, &'static str, Which); 11] {
     [
         ("Quick settings", t("Quick settings"), Which::Panel),
-        ("Music", t("Music"), Which::Hub),
-        ("Timer", t("Timer"), Which::Timer),
+        ("Music", t("Music"), Which::Page(Page::Music)),
+        ("Mixer", t("Mixer"), Which::Page(Page::Mixer)),
+        ("Timer", t("Timer"), Which::Page(Page::Timer)),
+        ("To-do list", t("To-do list"), Which::Page(Page::List)),
+        ("Clipboard", t("Clipboard"), Which::Page(Page::Clips)),
+        ("Shelf", t("Shelf"), Which::Page(Page::Files)),
         ("Week planner", t("Week planner"), Which::Planner),
         ("Downloader", t("Downloader"), Which::Loader),
         ("Board", t("Board"), Which::Board),
